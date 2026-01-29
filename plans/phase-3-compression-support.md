@@ -6,55 +6,48 @@ Add support for reading gzip-compressed PDB and mmCIF files (.pdb.gz, .cif.gz).
 
 ## Tasks
 
-- [ ] Research Zig gzip decompression options
-  - std.compress.gzip (if available)
-  - zlib bindings
-  - Consider memory-mapped decompression
-- [ ] Implement gzip detection
+- [x] Research Zig gzip decompression options
+  - Used std.compress.flate with .gzip container
+  - Zig 0.15 I/O API changes required adapter pattern
+- [x] Implement gzip detection
   - Check magic bytes (0x1f 0x8b) at file start
-  - Or check file extension (.gz)
-- [ ] Add decompression layer
-  - Create decompressing reader wrapper
-  - Integrate with existing file reading
-- [ ] Update file format detection
-  - Detect format after decompression
+  - Also check file extension (.gz)
+- [x] Add decompression layer
+  - Created src/gzip.zig module
+  - readFileMaybeCompressed() handles both compressed and uncompressed files
+- [x] Update file format detection
+  - Detect format after stripping .gz extension
   - Support .pdb.gz and .cif.gz extensions
-- [ ] Update batch processing
+- [x] Update batch processing
   - Include .gz files in directory scan
   - Handle mixed compressed/uncompressed files
-- [ ] Update Python bindings
-  - Support compressed files in calculate_from_file()
-  - Support compressed data in calculate()
-- [ ] Add tests
-  - Test decompression of .pdb.gz
-  - Test decompression of .cif.gz
-  - Test batch with mixed files
-- [ ] Update documentation
-  - Document compression support in README
-  - Add examples
+- [x] Update Python bindings
+  - Python wrapper uses CLI, so automatic support via dssp_zig binary
+- [x] Add tests
+  - Unit tests in gzip.zig
+  - Integration tested with 1CRN.cif.gz
+  - Updated detectFormat tests in batch.zig
+- [x] Update documentation
+  - Document compression support in README features
+  - Add examples for .gz files
 
 ## Implementation Notes
 
-Zig has `std.compress.zlib` but may need to use the built-in deflate:
+Used `std.compress.flate` with `.gzip` container. Zig 0.15.2 has a new I/O API
+that required using `adaptToNewApi()` to convert GenericReader to Io.Reader.
 
 ```zig
-const std = @import("std");
-const gzip = std.compress.gzip;
-
-fn readGzipFile(allocator: Allocator, path: []const u8) ![]u8 {
-    const file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
-
-    var decompressor = try gzip.decompressor(file.reader());
-    return decompressor.reader().readAllAlloc(allocator, max_size);
-}
+var fbs = std.io.fixedBufferStream(compressed);
+const generic_reader = fbs.reader();
+var adapter = generic_reader.adaptToNewApi(&read_buf);
+var decompressor = flate.Decompress.init(&adapter.new_interface, .gzip, &window_buf);
+const decompressed = try decompressor.reader.allocRemaining(allocator, limit);
 ```
 
 ## Notes
 
-- Memory usage: decompress to memory vs streaming
-- Large files: consider streaming decompression
-- PDB archive uses .gz format extensively
+- Memory usage: Files are fully decompressed to memory before parsing
+- PDB archive uses .gz format extensively, so this is practical
 
 ---
-- [ ] **DONE** - Phase complete
+- [x] **DONE** - Phase complete
