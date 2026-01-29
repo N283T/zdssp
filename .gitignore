@@ -2,3 +2,4 @@
 zig-out/
 vendor/
 test_data/
+plans/archive/
