@@ -195,6 +195,9 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
     return files.toOwnedSlice(allocator);
 }
 
+/// Maximum file size for reading (100 MB)
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+
 /// Process a single file and return result
 fn processOneFile(
     arena: Allocator,
@@ -204,18 +207,28 @@ fn processOneFile(
     config: BatchConfig,
     n_threads: usize,
 ) FileResult {
-    var result = FileResult{
-        .filename = filename,
-        .n_residues = 0,
-        .dssp_time_ns = 0,
-        .status = .ok,
+    return processOneFileImpl(arena, input_dir, output_dir, filename, config, n_threads) catch |err| {
+        return FileResult{
+            .filename = filename,
+            .n_residues = 0,
+            .dssp_time_ns = 0,
+            .status = .err,
+            .error_msg = std.fmt.allocPrint(arena, "{}", .{err}) catch null,
+        };
     };
+}
 
+/// Internal implementation that returns errors
+fn processOneFileImpl(
+    arena: Allocator,
+    input_dir: []const u8,
+    output_dir: ?[]const u8,
+    filename: []const u8,
+    config: BatchConfig,
+    n_threads: usize,
+) !FileResult {
     // Build input path
-    const input_path = std.fs.path.join(arena, &.{ input_dir, filename }) catch {
-        result.status = .err;
-        return result;
-    };
+    const input_path = try std.fs.path.join(arena, &.{ input_dir, filename });
 
     // Determine input format
     const format = if (config.input_format == .auto)
@@ -227,38 +240,23 @@ fn processOneFile(
     const parse_result = switch (format) {
         .auto => unreachable, // Handled above
         .json => blk: {
-            const input_data = std.fs.cwd().readFileAlloc(arena, input_path, 100 * 1024 * 1024) catch {
-                result.status = .err;
-                return result;
-            };
-            break :blk json_parser.parseJsonInput(arena, input_data) catch {
-                result.status = .err;
-                return result;
-            };
+            const input_data = try std.fs.cwd().readFileAlloc(arena, input_path, MAX_FILE_SIZE);
+            break :blk try json_parser.parseJsonInput(arena, input_data);
         },
         .mmcif => blk: {
             var parser = mmcif_parser.MmcifParser.init(arena);
             parser.model_num = config.model_num;
-            break :blk parser.parseFile(input_path) catch {
-                result.status = .err;
-                return result;
-            };
+            break :blk try parser.parseFile(input_path);
         },
         .pdb => blk: {
             var parser = pdb_parser.PdbParser.init(arena);
             parser.model_num = config.model_num;
-            break :blk parser.parseFile(input_path) catch {
-                result.status = .err;
-                return result;
-            };
+            break :blk try parser.parseFile(input_path);
         },
     };
 
     // Time DSSP calculation only
-    var timer = std.time.Timer.start() catch {
-        result.status = .err;
-        return result;
-    };
+    var timer = try std.time.Timer.start();
 
     // Run DSSP calculation
     const dssp_config = DsspConfig{
@@ -267,14 +265,11 @@ fn processOneFile(
         .n_threads = n_threads,
     };
 
-    var dssp_result = dssp.calculateFromParseResult(arena, parse_result, dssp_config) catch {
-        result.status = .err;
-        return result;
-    };
+    var dssp_result = try dssp.calculateFromParseResult(arena, parse_result, dssp_config);
     defer dssp_result.deinit();
 
-    result.dssp_time_ns = timer.read();
-    result.n_residues = dssp_result.statistics.total_residues;
+    const dssp_time_ns = timer.read();
+    const n_residues = dssp_result.statistics.total_residues;
 
     // Write output if directory specified
     if (output_dir) |out_dir| {
@@ -291,41 +286,27 @@ fn processOneFile(
         }
         const base_name = filename[0..base_end];
 
-        const output_filename = std.fmt.allocPrint(arena, "{s}{s}", .{ base_name, output_ext }) catch {
-            result.status = .err;
-            return result;
-        };
+        const output_filename = try std.fmt.allocPrint(arena, "{s}{s}", .{ base_name, output_ext });
+        const output_path = try std.fs.path.join(arena, &.{ out_dir, output_filename });
 
-        const output_path = std.fs.path.join(arena, &.{ out_dir, output_filename }) catch {
-            result.status = .err;
-            return result;
-        };
-
-        const file = std.fs.cwd().createFile(output_path, .{}) catch {
-            result.status = .err;
-            return result;
-        };
+        const file = try std.fs.cwd().createFile(output_path, .{});
         defer file.close();
 
         var write_buf: [8192]u8 = undefined;
         var writer = file.writer(&write_buf);
         switch (config.output_format) {
-            .json => json_writer.writeJson(&writer.interface, &dssp_result) catch {
-                result.status = .err;
-                return result;
-            },
-            .legacy => json_writer.writeLegacy(&writer.interface, &dssp_result) catch {
-                result.status = .err;
-                return result;
-            },
+            .json => try json_writer.writeJson(&writer.interface, &dssp_result),
+            .legacy => try json_writer.writeLegacy(&writer.interface, &dssp_result),
         }
-        writer.interface.flush() catch {
-            result.status = .err;
-            return result;
-        };
+        try writer.interface.flush();
     }
 
-    return result;
+    return FileResult{
+        .filename = filename,
+        .n_residues = n_residues,
+        .dssp_time_ns = dssp_time_ns,
+        .status = .ok,
+    };
 }
 
 /// Run batch processing sequentially
@@ -420,13 +401,19 @@ pub fn runBatchSequential(
     };
 }
 
-/// Shared context for parallel workers
+/// Shared context for parallel workers.
+/// Thread safety notes:
+/// - `files`, `input_dir`, `output_dir`, `config` are read-only after initialization
+/// - `results` is written by multiple threads but each index is unique per thread
+/// - `result_allocator` must be thread-safe (e.g., GeneralPurposeAllocator with default config)
+/// - `next_file` and `processed_count` use atomic operations
 const ParallelContext = struct {
     files: []const []const u8,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
     results: []FileResult,
+    /// Must be thread-safe. GPA with default config is thread-safe.
     result_allocator: Allocator,
     next_file: std.atomic.Value(usize),
     processed_count: std.atomic.Value(usize),
@@ -621,17 +608,13 @@ pub fn runBatch(
         config.n_threads;
 
     return switch (config.parallelism) {
-        .file => {
-            // File-level parallelism: N files in parallel, 1 thread per file
-            if (n_threads <= 1) {
-                return runBatchSequential(allocator, input_dir, output_dir, config);
-            }
-            return runBatchParallel(allocator, input_dir, output_dir, config);
-        },
-        .residue => {
-            // Residue-level parallelism: sequential files, N threads per file
-            return runBatchSequential(allocator, input_dir, output_dir, config);
-        },
+        // File-level parallelism: N files in parallel, 1 thread per file
+        .file => if (n_threads <= 1)
+            runBatchSequential(allocator, input_dir, output_dir, config)
+        else
+            runBatchParallel(allocator, input_dir, output_dir, config),
+        // Residue-level parallelism: sequential files, N threads per file
+        .residue => runBatchSequential(allocator, input_dir, output_dir, config),
     };
 }
 

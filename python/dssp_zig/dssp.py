@@ -229,11 +229,11 @@ def calculate_batch(
         cmd.append("--quiet")
 
     start_time = time.perf_counter()
-    subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     total_time_ms = (time.perf_counter() - start_time) * 1000
 
-    # Note: We don't raise on non-zero exit since partial success is possible
-    # The exit code is non-zero if any files failed
+    # Capture stderr for debugging (partial success is possible so we don't raise)
+    stderr_output = proc.stderr.strip() if proc.stderr else None
 
     # Parse results from output files
     file_results: list[FileResult] = []
@@ -285,4 +285,5 @@ def calculate_batch(
         total_time_ms=total_time_ms,
         file_results=tuple(file_results),
         results=results,
+        stderr=stderr_output,
     )

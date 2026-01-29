@@ -291,7 +291,7 @@ class TestCalculateBatch:
         assert result.total_time_ms > 0
 
         # Check results dict
-        for name, dssp_result in result.results.items():
+        for _name, dssp_result in result.results.items():
             assert isinstance(dssp_result, DsspResult)
             assert dssp_result.statistics.total_residues > 0
 
