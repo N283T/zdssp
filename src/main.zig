@@ -96,6 +96,8 @@ pub fn main() !void {
             }
         } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
             config.quiet = true;
+        } else if (std.mem.eql(u8, arg, "--recursive") or std.mem.eql(u8, arg, "-r")) {
+            config.recursive = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             printUsage();
             return;
@@ -269,6 +271,7 @@ const CliConfig = struct {
     output_dir: ?[]const u8 = null,
     parallelism: batch.Parallelism = .file,
     quiet: bool = false,
+    recursive: bool = false, // Recursively scan subdirectories
 };
 
 /// Run batch processing on a directory
@@ -287,6 +290,7 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: Cli
         .calculate_accessibility = !config.no_accessibility,
         .show_timing = config.show_timing,
         .quiet = config.quiet,
+        .recursive = config.recursive,
     };
 
     var result = batch.runBatch(allocator, input_dir, config.output_dir, batch_config) catch |err| {
@@ -332,6 +336,7 @@ fn printUsage() void {
         \\Batch mode options (when input is a directory):
         \\      --output-dir DIR   Output directory for batch results
         \\      --parallelism MODE Parallelism: file (default) or residue
+        \\  -r, --recursive        Recursively scan subdirectories
         \\  -q, --quiet            Suppress progress output
         \\
         \\Examples:
@@ -340,6 +345,7 @@ fn printUsage() void {
         \\  dssp_zig 1CRN.cif -o result.dssp -f legacy
         \\  dssp_zig ./structures/ --output-dir ./results/  # Batch process directory
         \\  dssp_zig ./structures/ --parallelism file -q    # Parallel batch, quiet mode
+        \\  dssp_zig ./structures/ -r --output-dir ./results/  # Recursive batch
         \\
     ;
     std.debug.print("{s}", .{usage});

@@ -164,6 +164,7 @@ def calculate_batch(
     pp_stretch: int | None = None,
     n_threads: int | None = None,
     parallelism: Literal["file", "residue"] = "file",
+    recursive: bool = False,
     quiet: bool = False,
     executable: str | None = None,
 ) -> BatchResult:
@@ -179,6 +180,7 @@ def calculate_batch(
         pp_stretch: PP-II helix stretch length (2 or 3, default: 3).
         n_threads: Number of threads (0=auto, 1=single, default: 0).
         parallelism: Parallelism strategy ('file' or 'residue').
+        recursive: Recursively scan subdirectories.
         quiet: Suppress progress output.
         executable: Path to dssp_zig executable (auto-detected if None).
 
@@ -225,6 +227,8 @@ def calculate_batch(
         cmd.extend(["--n-threads", str(n_threads)])
     if parallelism != "file":
         cmd.extend(["--parallelism", parallelism])
+    if recursive:
+        cmd.append("--recursive")
     if quiet:
         cmd.append("--quiet")
 
@@ -241,7 +245,8 @@ def calculate_batch(
 
     output_path = Path(actual_output_dir)
     if output_path.exists():
-        for json_file in sorted(output_path.glob("*.dssp.json")):
+        # Use recursive glob to handle nested directories from recursive mode
+        for json_file in sorted(output_path.glob("**/*.dssp.json")):
             # Extract original filename from output filename
             orig_base = json_file.stem.replace(".dssp", "")
             try:

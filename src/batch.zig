@@ -36,6 +36,7 @@ pub const BatchConfig = struct {
     calculate_accessibility: bool = true,
     show_timing: bool = false,
     quiet: bool = false,
+    recursive: bool = false, // Recursively scan subdirectories
 };
 
 /// Result for a single file
@@ -143,8 +144,92 @@ fn detectFormat(path: []const u8) InputFormat {
     return .mmcif;
 }
 
+/// Check if filename matches the expected format (supports .gz compressed files)
+fn matchesFormat(name: []const u8, format: InputFormat) bool {
+    return switch (format) {
+        .auto => blk: {
+            // Accept all supported formats (including .gz compressed)
+            if (std.mem.endsWith(u8, name, ".cif") or
+                std.mem.endsWith(u8, name, ".cif.gz") or
+                std.mem.endsWith(u8, name, ".mmcif") or
+                std.mem.endsWith(u8, name, ".mmcif.gz") or
+                std.mem.endsWith(u8, name, ".pdb") or
+                std.mem.endsWith(u8, name, ".pdb.gz") or
+                std.mem.endsWith(u8, name, ".ent") or
+                std.mem.endsWith(u8, name, ".ent.gz") or
+                std.mem.endsWith(u8, name, ".json") or
+                std.mem.endsWith(u8, name, ".json.gz"))
+            {
+                break :blk true;
+            }
+            break :blk false;
+        },
+        .mmcif => std.mem.endsWith(u8, name, ".cif") or
+            std.mem.endsWith(u8, name, ".cif.gz") or
+            std.mem.endsWith(u8, name, ".mmcif") or
+            std.mem.endsWith(u8, name, ".mmcif.gz"),
+        .pdb => std.mem.endsWith(u8, name, ".pdb") or
+            std.mem.endsWith(u8, name, ".pdb.gz") or
+            std.mem.endsWith(u8, name, ".ent") or
+            std.mem.endsWith(u8, name, ".ent.gz"),
+        .json => std.mem.endsWith(u8, name, ".json") or std.mem.endsWith(u8, name, ".json.gz"),
+    };
+}
+
+/// Scan a single directory level and add matching files to the list
+fn scanDirectoryLevel(
+    allocator: Allocator,
+    base_dir: std.fs.Dir,
+    relative_prefix: []const u8,
+    format: InputFormat,
+    recursive: bool,
+    files: *std.ArrayListUnmanaged([]const u8),
+) !void {
+    var dir = if (relative_prefix.len == 0)
+        base_dir
+    else
+        try base_dir.openDir(relative_prefix, .{ .iterate = true });
+    defer if (relative_prefix.len > 0) dir.close();
+
+    var iter = dir.iterate();
+    while (try iter.next()) |entry| {
+        const name = entry.name;
+        // Skip filenames with path separators (defense in depth)
+        if (std.mem.indexOfAny(u8, name, "/\\") != null) continue;
+
+        // Handle directories recursively
+        if (entry.kind == .directory) {
+            if (recursive) {
+                // Build relative path for subdirectory
+                const subdir_path = if (relative_prefix.len == 0)
+                    try allocator.dupe(u8, name)
+                else
+                    try std.fs.path.join(allocator, &.{ relative_prefix, name });
+                defer allocator.free(subdir_path);
+
+                try scanDirectoryLevel(allocator, base_dir, subdir_path, format, recursive, files);
+            }
+            continue;
+        }
+
+        // Accept regular files and symlinks
+        if (entry.kind != .file and entry.kind != .sym_link) continue;
+
+        // Check extension based on format
+        if (matchesFormat(name, format)) {
+            // Build relative path from base directory
+            const relative_path = if (relative_prefix.len == 0)
+                try allocator.dupe(u8, name)
+            else
+                try std.fs.path.join(allocator, &.{ relative_prefix, name });
+            try files.append(allocator, relative_path);
+        }
+    }
+}
+
 /// Scan directory for structure files
-pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFormat) ![][]const u8 {
+/// When recursive is true, descends into subdirectories and returns relative paths
+pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFormat, recursive: bool) ![][]const u8 {
     var files = std.ArrayListUnmanaged([]const u8){};
     errdefer {
         for (files.items) |f| allocator.free(f);
@@ -156,50 +241,7 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
     };
     defer dir.close();
 
-    var iter = dir.iterate();
-    while (try iter.next()) |entry| {
-        // Accept regular files and symlinks
-        if (entry.kind != .file and entry.kind != .sym_link) continue;
-
-        const name = entry.name;
-        // Skip filenames with path separators (defense in depth)
-        if (std.mem.indexOfAny(u8, name, "/\\") != null) continue;
-
-        // Check extension based on format (supports .gz compressed files)
-        const should_include = switch (format) {
-            .auto => blk: {
-                // Accept all supported formats (including .gz compressed)
-                if (std.mem.endsWith(u8, name, ".cif") or
-                    std.mem.endsWith(u8, name, ".cif.gz") or
-                    std.mem.endsWith(u8, name, ".mmcif") or
-                    std.mem.endsWith(u8, name, ".mmcif.gz") or
-                    std.mem.endsWith(u8, name, ".pdb") or
-                    std.mem.endsWith(u8, name, ".pdb.gz") or
-                    std.mem.endsWith(u8, name, ".ent") or
-                    std.mem.endsWith(u8, name, ".ent.gz") or
-                    std.mem.endsWith(u8, name, ".json") or
-                    std.mem.endsWith(u8, name, ".json.gz"))
-                {
-                    break :blk true;
-                }
-                break :blk false;
-            },
-            .mmcif => std.mem.endsWith(u8, name, ".cif") or
-                std.mem.endsWith(u8, name, ".cif.gz") or
-                std.mem.endsWith(u8, name, ".mmcif") or
-                std.mem.endsWith(u8, name, ".mmcif.gz"),
-            .pdb => std.mem.endsWith(u8, name, ".pdb") or
-                std.mem.endsWith(u8, name, ".pdb.gz") or
-                std.mem.endsWith(u8, name, ".ent") or
-                std.mem.endsWith(u8, name, ".ent.gz"),
-            .json => std.mem.endsWith(u8, name, ".json") or std.mem.endsWith(u8, name, ".json.gz"),
-        };
-
-        if (should_include) {
-            const filename = try allocator.dupe(u8, name);
-            try files.append(allocator, filename);
-        }
-    }
+    try scanDirectoryLevel(allocator, dir, "", format, recursive, &files);
 
     // Sort for deterministic ordering
     std.mem.sort([]const u8, files.items, {}, struct {
@@ -297,16 +339,36 @@ fn processOneFileImpl(
             .legacy => ".dssp",
         };
 
-        // Strip .gz extension first if present, then find base filename
+        // Strip .gz extension first if present
         const filename_without_gz = gzip.stripGzExtension(filename);
-        var base_end: usize = filename_without_gz.len;
-        for (filename_without_gz, 0..) |c, i| {
-            if (c == '.') base_end = i;
-        }
-        const base_name = filename_without_gz[0..base_end];
 
-        const output_filename = try std.fmt.allocPrint(arena, "{s}{s}", .{ base_name, output_ext });
-        const output_path = try std.fs.path.join(arena, &.{ out_dir, output_filename });
+        // Split into directory and basename
+        const dir_part = std.fs.path.dirname(filename_without_gz);
+        const basename = std.fs.path.basename(filename_without_gz);
+
+        // Find the first dot in basename to get the stem
+        var stem_end: usize = basename.len;
+        for (basename, 0..) |c, i| {
+            if (c == '.') {
+                stem_end = i;
+                break;
+            }
+        }
+        const stem = basename[0..stem_end];
+
+        // Build output filename with new extension
+        const output_filename = try std.fmt.allocPrint(arena, "{s}{s}", .{ stem, output_ext });
+
+        // Build full output path, preserving subdirectory structure if present
+        const output_path = if (dir_part) |dp|
+            try std.fs.path.join(arena, &.{ out_dir, dp, output_filename })
+        else
+            try std.fs.path.join(arena, &.{ out_dir, output_filename });
+
+        // Create parent directories if needed (for recursive mode)
+        if (std.fs.path.dirname(output_path)) |parent| {
+            try std.fs.cwd().makePath(parent);
+        }
 
         const file = try std.fs.cwd().createFile(output_path, .{});
         defer file.close();
@@ -339,7 +401,7 @@ pub fn runBatchSequential(
     var total_timer = try std.time.Timer.start();
 
     // Scan directory for files
-    const files = try scanDirectory(allocator, input_dir, config.input_format);
+    const files = try scanDirectory(allocator, input_dir, config.input_format, config.recursive);
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -507,7 +569,7 @@ pub fn runBatchParallel(
     var total_timer = try std.time.Timer.start();
 
     // Scan directory for files
-    const files = try scanDirectory(allocator, input_dir, config.input_format);
+    const files = try scanDirectory(allocator, input_dir, config.input_format, config.recursive);
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -647,6 +709,32 @@ test "BatchConfig default values" {
     try std.testing.expectEqual(InputFormat.auto, config.input_format);
     try std.testing.expectEqual(@as(u32, 3), config.pp_stretch);
     try std.testing.expect(config.calculate_accessibility);
+    try std.testing.expect(!config.recursive); // Default: non-recursive
+}
+
+test "matchesFormat" {
+    // mmCIF format
+    try std.testing.expect(matchesFormat("test.cif", .mmcif));
+    try std.testing.expect(matchesFormat("test.cif.gz", .mmcif));
+    try std.testing.expect(matchesFormat("test.mmcif", .mmcif));
+    try std.testing.expect(!matchesFormat("test.pdb", .mmcif));
+
+    // PDB format
+    try std.testing.expect(matchesFormat("test.pdb", .pdb));
+    try std.testing.expect(matchesFormat("test.pdb.gz", .pdb));
+    try std.testing.expect(matchesFormat("test.ent", .pdb));
+    try std.testing.expect(!matchesFormat("test.cif", .pdb));
+
+    // JSON format
+    try std.testing.expect(matchesFormat("test.json", .json));
+    try std.testing.expect(matchesFormat("test.json.gz", .json));
+    try std.testing.expect(!matchesFormat("test.cif", .json));
+
+    // Auto format (accepts all)
+    try std.testing.expect(matchesFormat("test.cif", .auto));
+    try std.testing.expect(matchesFormat("test.pdb", .auto));
+    try std.testing.expect(matchesFormat("test.json", .auto));
+    try std.testing.expect(!matchesFormat("test.txt", .auto));
 }
 
 test "BatchResult deinit" {
