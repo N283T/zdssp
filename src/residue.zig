@@ -179,8 +179,11 @@ pub fn calculateGeometry(residues: []Residue) void {
         }
 
         // kappa: virtual bond angle at CA(i), defined by CA(i-2), CA(i), CA(i+2)
+        // C++ DSSP also requires: prevPrev.mSeqID + 4 == nextNext.mSeqID
         if (i >= 2 and i + 2 < n) {
-            if (noChainBreak(residues, @intCast(i - 2), @intCast(i + 2))) {
+            if (noChainBreak(residues, @intCast(i - 2), @intCast(i + 2)) and
+                residues[i - 2].seq_id + 4 == residues[i + 2].seq_id)
+            {
                 res.kappa = geometry.kappaAngle(
                     residues[i - 2].ca,
                     res.ca,
@@ -192,11 +195,6 @@ pub fn calculateGeometry(residues: []Residue) void {
         // tco: cosine of angle between C=O(i) and C=O(i-1)
         if (i > 0 and res.chain_break == .none) {
             res.tco = geometry.cosinusAngle(res.c, res.o, residues[i - 1].c, residues[i - 1].o);
-        }
-
-        // bend: kappa > 70°
-        if (res.kappa) |k| {
-            res.bend = k > 70.0;
         }
     }
 }

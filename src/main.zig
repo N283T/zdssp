@@ -2,6 +2,16 @@ const std = @import("std");
 const dssp_zig = @import("dssp_zig");
 const dssp = dssp_zig.dssp;
 const json_writer = dssp_zig.json_writer;
+const json_parser = dssp_zig.json_parser;
+const mmcif_parser = dssp_zig.mmcif_parser;
+const pdb_parser = dssp_zig.pdb_parser;
+
+/// Supported input file formats
+const InputFormat = enum {
+    json,
+    mmcif,
+    pdb,
+};
 
 pub fn main() !void {
     var gpa: std.heap.GeneralPurposeAllocator(.{}) = .init;
@@ -27,11 +37,23 @@ pub fn main() !void {
             i += 1;
             if (i >= args.len) return fatal("--format requires json or legacy");
             if (std.mem.eql(u8, args[i], "json")) {
-                config.format = .json;
+                config.output_format = .json;
             } else if (std.mem.eql(u8, args[i], "legacy")) {
-                config.format = .legacy;
+                config.output_format = .legacy;
             } else {
                 return fatal("--format must be 'json' or 'legacy'");
+            }
+        } else if (std.mem.eql(u8, arg, "--input-format")) {
+            i += 1;
+            if (i >= args.len) return fatal("--input-format requires json, cif, or pdb");
+            if (std.mem.eql(u8, args[i], "json")) {
+                config.input_format = .json;
+            } else if (std.mem.eql(u8, args[i], "cif") or std.mem.eql(u8, args[i], "mmcif")) {
+                config.input_format = .mmcif;
+            } else if (std.mem.eql(u8, args[i], "pdb")) {
+                config.input_format = .pdb;
+            } else {
+                return fatal("--input-format must be 'json', 'cif', 'mmcif', or 'pdb'");
             }
         } else if (std.mem.eql(u8, arg, "--no-accessibility")) {
             config.no_accessibility = true;
@@ -40,6 +62,19 @@ pub fn main() !void {
             if (i >= args.len) return fatal("--pp-stretch requires 2 or 3");
             config.pp_stretch = std.fmt.parseInt(u32, args[i], 10) catch return fatal("--pp-stretch must be 2 or 3");
             if (config.pp_stretch != 2 and config.pp_stretch != 3) return fatal("--pp-stretch must be 2 or 3");
+        } else if (std.mem.eql(u8, arg, "--model")) {
+            i += 1;
+            if (i >= args.len) return fatal("--model requires a number");
+            config.model_num = std.fmt.parseInt(u32, args[i], 10) catch return fatal("--model must be a positive integer");
+        } else if (std.mem.eql(u8, arg, "--timing")) {
+            config.show_timing = true;
+        } else if (std.mem.startsWith(u8, arg, "--n-threads=")) {
+            const value = arg["--n-threads=".len..];
+            config.n_threads = std.fmt.parseInt(usize, value, 10) catch return fatal("--n-threads must be a non-negative integer");
+        } else if (std.mem.eql(u8, arg, "--n-threads")) {
+            i += 1;
+            if (i >= args.len) return fatal("--n-threads requires a number");
+            config.n_threads = std.fmt.parseInt(usize, args[i], 10) catch return fatal("--n-threads must be a non-negative integer");
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             printUsage();
             return;
@@ -58,24 +93,84 @@ pub fn main() !void {
         return fatal("No input file specified. Use --input FILE or --help.");
     }
 
-    // Read input file
-    const input_data = std.fs.cwd().readFileAlloc(allocator, config.input_path.?, 100 * 1024 * 1024) catch |err| {
-        std.debug.print("Error reading input file: {}\n", .{err});
-        return fatal("Could not read input file");
+    const input_path = config.input_path.?;
+
+    // Auto-detect input format from extension if not specified
+    const input_format = config.input_format orelse detectFormat(input_path);
+
+    // Start timing for parsing
+    var timer = std.time.Timer.start() catch null;
+    var parse_time_ns: u64 = 0;
+
+    // Read and parse input file
+    const parse_result = switch (input_format) {
+        .json => blk: {
+            const input_data = std.fs.cwd().readFileAlloc(allocator, input_path, 100 * 1024 * 1024) catch |err| {
+                std.debug.print("Error reading input file: {}\n", .{err});
+                return fatal("Could not read input file");
+            };
+            defer allocator.free(input_data);
+
+            break :blk json_parser.parseJsonInput(allocator, input_data) catch |err| {
+                std.debug.print("Error parsing JSON: {}\n", .{err});
+                return fatal("JSON parsing failed");
+            };
+        },
+        .mmcif => blk: {
+            var parser = mmcif_parser.MmcifParser.init(allocator);
+            parser.model_num = config.model_num;
+            break :blk parser.parseFile(input_path) catch |err| {
+                std.debug.print("Error parsing mmCIF: {}\n", .{err});
+                return fatal("mmCIF parsing failed");
+            };
+        },
+        .pdb => blk: {
+            var parser = pdb_parser.PdbParser.init(allocator);
+            parser.model_num = config.model_num;
+            break :blk parser.parseFile(input_path) catch |err| {
+                std.debug.print("Error parsing PDB: {}\n", .{err});
+                return fatal("PDB parsing failed");
+            };
+        },
     };
-    defer allocator.free(input_data);
+
+    // Record parse time
+    if (timer) |*t| {
+        parse_time_ns = t.read();
+        t.reset();
+    }
 
     // Run DSSP calculation
     const dssp_config = dssp.DsspConfig{
         .pp_stretch = config.pp_stretch,
         .calculate_accessibility = !config.no_accessibility,
+        .n_threads = config.n_threads,
     };
 
-    var result = dssp.calculate(allocator, input_data, dssp_config) catch |err| {
+    var result = dssp.calculateFromParseResult(allocator, parse_result, dssp_config) catch |err| {
         std.debug.print("Error in DSSP calculation: {}\n", .{err});
         return fatal("DSSP calculation failed");
     };
     defer result.deinit();
+
+    // Record DSSP calculation time
+    var dssp_time_ns: u64 = 0;
+    if (timer) |*t| {
+        dssp_time_ns = t.read();
+    }
+
+    // Print timing if requested
+    if (config.show_timing) {
+        const parse_ms = @as(f64, @floatFromInt(parse_time_ns)) / 1_000_000.0;
+        const dssp_ms = @as(f64, @floatFromInt(dssp_time_ns)) / 1_000_000.0;
+        const total_ms = parse_ms + dssp_ms;
+        std.debug.print("Timing: parse={d:.1}ms dssp={d:.1}ms total={d:.1}ms residues={d}\n", .{
+            parse_ms,
+            dssp_ms,
+            total_ms,
+            result.statistics.total_residues,
+        });
+    }
 
     // Write output
     var write_buf: [8192]u8 = undefined;
@@ -87,7 +182,7 @@ pub fn main() !void {
         defer file.close();
 
         var writer = file.writer(&write_buf);
-        switch (config.format) {
+        switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
         }
@@ -95,7 +190,7 @@ pub fn main() !void {
     } else {
         const stdout = std.fs.File.stdout();
         var writer = stdout.writer(&write_buf);
-        switch (config.format) {
+        switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
         }
@@ -103,13 +198,35 @@ pub fn main() !void {
     }
 }
 
+/// Detect input format from file extension
+fn detectFormat(path: []const u8) InputFormat {
+    // Find the last dot in the path
+    var dot_pos: ?usize = null;
+    for (path, 0..) |c, i| {
+        if (c == '.') dot_pos = i;
+    }
+
+    if (dot_pos) |pos| {
+        const ext = path[pos..];
+        if (std.mem.eql(u8, ext, ".json")) return .json;
+        if (std.mem.eql(u8, ext, ".cif") or std.mem.eql(u8, ext, ".mmcif")) return .mmcif;
+        if (std.mem.eql(u8, ext, ".pdb") or std.mem.eql(u8, ext, ".ent")) return .pdb;
+    }
+
+    // Default to mmCIF (most common for modern structures)
+    return .mmcif;
+}
 
 const CliConfig = struct {
     input_path: ?[]const u8 = null,
     output_path: ?[]const u8 = null,
-    format: json_writer.OutputFormat = .json,
+    output_format: json_writer.OutputFormat = .json,
+    input_format: ?InputFormat = null,
     no_accessibility: bool = false,
-    pp_stretch: u32 = 2,
+    pp_stretch: u32 = 3,
+    model_num: ?u32 = 1,
+    show_timing: bool = false,
+    n_threads: usize = 0, // 0 = auto-detect
 };
 
 fn printUsage() void {
@@ -118,13 +235,27 @@ fn printUsage() void {
         \\
         \\Usage: dssp_zig [OPTIONS] [INPUT_FILE]
         \\
+        \\Supported input formats:
+        \\  - mmCIF (.cif, .mmcif)
+        \\  - PDB (.pdb, .ent)
+        \\  - JSON (.json) - internal format with pre-parsed atoms
+        \\
         \\Options:
-        \\  -i, --input FILE       Input JSON file
+        \\  -i, --input FILE       Input structure file
         \\  -o, --output FILE      Output file (default: stdout)
         \\  -f, --format FORMAT    Output format: json or legacy (default: json)
-        \\      --no-accessibility  Skip surface accessibility calculation
-        \\      --pp-stretch N      PP-II helix stretch length: 2 or 3 (default: 2)
+        \\      --input-format FMT Input format: json, cif, mmcif, or pdb (auto-detected)
+        \\      --model N          Model number to process (default: 1)
+        \\      --no-accessibility Skip surface accessibility calculation
+        \\      --pp-stretch N     PP-II helix stretch length: 2 or 3 (default: 3)
+        \\      --n-threads N      Number of threads (default: auto-detect, 1 = single-threaded)
+        \\      --timing           Show timing breakdown (parse, dssp, total)
         \\  -h, --help             Show this help
+        \\
+        \\Examples:
+        \\  dssp_zig 1CRN.cif                      # Process mmCIF, output JSON
+        \\  dssp_zig 1CRN.pdb -f legacy            # Process PDB, output legacy format
+        \\  dssp_zig 1CRN.cif -o result.dssp -f legacy
         \\
     ;
     std.debug.print("{s}", .{usage});
@@ -138,6 +269,15 @@ fn fatal(msg: []const u8) noreturn {
 test "CLI config defaults" {
     const config = CliConfig{};
     try std.testing.expectEqual(@as(?[]const u8, null), config.input_path);
-    try std.testing.expectEqual(json_writer.OutputFormat.json, config.format);
-    try std.testing.expectEqual(@as(u32, 2), config.pp_stretch);
+    try std.testing.expectEqual(json_writer.OutputFormat.json, config.output_format);
+    try std.testing.expectEqual(@as(u32, 3), config.pp_stretch);
+}
+
+test "detectFormat" {
+    try std.testing.expectEqual(InputFormat.json, detectFormat("test.json"));
+    try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test.cif"));
+    try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test.mmcif"));
+    try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.pdb"));
+    try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.ent"));
+    try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test")); // default
 }

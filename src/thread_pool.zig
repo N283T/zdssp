@@ -2,17 +2,17 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 // ---------------------------------------------------------------------------
-// Thread pool for parallel batch processing
+// Simple thread pool for parallel work distribution
+// Pattern from freesasa-zig
 // ---------------------------------------------------------------------------
 
-/// A simple thread pool for embarrassingly parallel workloads.
-///
-/// Work is divided into fixed-size chunks. Worker threads atomically grab
-/// the next available chunk until all chunks are processed.
+/// A simple thread pool for parallel work distribution.
+/// Designed for batch processing where all tasks are known upfront.
 pub fn ThreadPool(comptime Context: type, comptime Result: type) type {
     return struct {
         const Self = @This();
 
+        /// Work function type: fn(context: Context, chunk_start: usize, chunk_end: usize) Result
         pub const WorkFn = *const fn (Context, usize, usize) Result;
 
         allocator: Allocator,
@@ -25,6 +25,7 @@ pub fn ThreadPool(comptime Context: type, comptime Result: type) type {
         next_chunk: std.atomic.Value(usize),
         total_chunks: usize,
 
+        /// Initialize thread pool with specified number of worker threads.
         pub fn init(
             allocator: Allocator,
             n_threads: usize,
@@ -59,32 +60,47 @@ pub fn ThreadPool(comptime Context: type, comptime Result: type) type {
             };
         }
 
+        /// Start all worker threads and wait for completion.
         pub fn run(self: *Self) !void {
-            for (self.threads) |*thread| {
-                thread.* = try std.Thread.spawn(.{}, workerLoop, .{self});
+            // Spawn worker threads
+            for (self.threads, 0..) |*thread, i| {
+                thread.* = try std.Thread.spawn(.{}, workerLoop, .{ self, i });
             }
 
+            // Wait for all threads to complete
             for (self.threads) |thread| {
                 thread.join();
             }
         }
 
-        fn workerLoop(self: *Self) void {
-            while (true) {
-                const chunk_idx = self.next_chunk.fetchAdd(1, .seq_cst);
-                if (chunk_idx >= self.total_chunks) break;
+        /// Worker thread main loop - grab chunks and process them.
+        fn workerLoop(self: *Self, thread_id: usize) void {
+            _ = thread_id;
 
+            while (true) {
+                // Atomically grab the next chunk
+                const chunk_idx = self.next_chunk.fetchAdd(1, .seq_cst);
+
+                if (chunk_idx >= self.total_chunks) {
+                    break; // No more work
+                }
+
+                // Calculate chunk bounds
                 const chunk_start = chunk_idx * self.chunk_size;
                 const chunk_end = @min(chunk_start + self.chunk_size, self.total_items);
 
-                self.results[chunk_idx] = self.work_fn(self.context, chunk_start, chunk_end);
+                // Execute work function
+                const result = self.work_fn(self.context, chunk_start, chunk_end);
+                self.results[chunk_idx] = result;
             }
         }
 
+        /// Get all results after run() completes.
         pub fn getResults(self: *const Self) []const Result {
             return self.results[0..self.total_chunks];
         }
 
+        /// Deinitialize and free resources.
         pub fn deinit(self: *Self) void {
             self.allocator.free(self.threads);
             self.allocator.free(self.results);
@@ -92,175 +108,86 @@ pub fn ThreadPool(comptime Context: type, comptime Result: type) type {
     };
 }
 
-/// Run a parallel for loop with reduction.
-///
-/// Falls back to single-threaded execution for small workloads or when
-/// n_threads <= 1.
-pub fn parallelFor(
-    comptime Context: type,
-    comptime Result: type,
-    allocator: Allocator,
-    n_threads: usize,
-    work_fn: *const fn (Context, usize, usize) Result,
-    context: Context,
-    total_items: usize,
-    chunk_size: usize,
-    reduce_fn: *const fn ([]const Result) Result,
-) !Result {
-    if (total_items == 0) {
-        const empty: []const Result = &.{};
-        return reduce_fn(empty);
-    }
-
-    if (n_threads <= 1 or total_items <= chunk_size) {
-        const result = work_fn(context, 0, total_items);
-        const single: []const Result = &.{result};
-        return reduce_fn(single);
-    }
-
-    var pool = try ThreadPool(Context, Result).init(
-        allocator,
-        n_threads,
-        work_fn,
-        context,
-        total_items,
-        chunk_size,
-    );
-    defer pool.deinit();
-
-    try pool.run();
-
-    return reduce_fn(pool.getResults());
+/// Get the number of CPU cores available.
+pub fn getCpuCount() usize {
+    return std.Thread.getCpuCount() catch 1;
 }
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-test "ThreadPool - basic sum" {
+test "ThreadPool - basic parallel sum" {
     const allocator = std.testing.allocator;
 
     const Context = struct {
-        data: []const i32,
+        data: []const u32,
     };
 
     const work_fn = struct {
-        fn call(ctx: Context, start: usize, end: usize) i64 {
-            var sum: i64 = 0;
-            for (ctx.data[start..end]) |val| {
-                sum += val;
+        fn sum(ctx: Context, start: usize, end: usize) u64 {
+            var total: u64 = 0;
+            for (ctx.data[start..end]) |v| {
+                total += v;
             }
-            return sum;
+            return total;
         }
-    }.call;
+    }.sum;
 
-    const data = [_]i32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
-    const context = Context{ .data = &data };
+    var data: [100]u32 = undefined;
+    for (&data, 0..) |*d, i| {
+        d.* = @intCast(i + 1);
+    }
 
-    var pool = try ThreadPool(Context, i64).init(
+    const ctx = Context{ .data = &data };
+
+    var pool = try ThreadPool(Context, u64).init(
         allocator,
         4,
         work_fn,
-        context,
-        data.len,
-        3,
+        ctx,
+        100,
+        25,
     );
     defer pool.deinit();
 
     try pool.run();
 
-    var total: i64 = 0;
+    var total: u64 = 0;
     for (pool.getResults()) |r| {
         total += r;
     }
-    try std.testing.expectEqual(@as(i64, 55), total);
+
+    // Sum of 1..100 = 5050
+    try std.testing.expectEqual(@as(u64, 5050), total);
 }
 
-test "parallelFor - sum reduction" {
+test "ThreadPool - single thread" {
     const allocator = std.testing.allocator;
 
-    const Context = struct { data: []const i32 };
+    const Context = struct {
+        value: u32,
+    };
 
     const work_fn = struct {
-        fn call(ctx: Context, start: usize, end: usize) i64 {
-            var sum: i64 = 0;
-            for (ctx.data[start..end]) |val| {
-                sum += val;
-            }
-            return sum;
+        fn compute(ctx: Context, start: usize, end: usize) u32 {
+            _ = start;
+            _ = end;
+            return ctx.value * 2;
         }
-    }.call;
+    }.compute;
 
-    const reduce_fn = struct {
-        fn call(results: []const i64) i64 {
-            var total: i64 = 0;
-            for (results) |r| {
-                total += r;
-            }
-            return total;
-        }
-    }.call;
-
-    const data = [_]i32{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
-    const context = Context{ .data = &data };
-
-    const result = try parallelFor(
-        Context,
-        i64,
+    var pool = try ThreadPool(Context, u32).init(
         allocator,
-        4,
+        1,
         work_fn,
-        context,
-        data.len,
-        3,
-        reduce_fn,
+        Context{ .value = 21 },
+        1,
+        1,
     );
+    defer pool.deinit();
 
-    try std.testing.expectEqual(@as(i64, 55), result);
-}
+    try pool.run();
 
-test "parallelFor - empty input" {
-    const allocator = std.testing.allocator;
-    const Context = struct {};
-
-    const work_fn = struct {
-        fn call(_: Context, _: usize, _: usize) i64 {
-            return 0;
-        }
-    }.call;
-
-    const reduce_fn = struct {
-        fn call(results: []const i64) i64 {
-            var total: i64 = 0;
-            for (results) |r| total += r;
-            return total;
-        }
-    }.call;
-
-    const result = try parallelFor(
-        Context, i64, allocator, 4, work_fn, Context{}, 0, 10, reduce_fn,
-    );
-    try std.testing.expectEqual(@as(i64, 0), result);
-}
-
-test "ThreadPool - invalid chunk size" {
-    const allocator = std.testing.allocator;
-    const Context = struct {};
-    const work_fn = struct {
-        fn call(_: Context, _: usize, _: usize) i64 { return 0; }
-    }.call;
-
-    const result = ThreadPool(Context, i64).init(allocator, 4, work_fn, Context{}, 10, 0);
-    try std.testing.expectError(error.InvalidChunkSize, result);
-}
-
-test "ThreadPool - invalid thread count" {
-    const allocator = std.testing.allocator;
-    const Context = struct {};
-    const work_fn = struct {
-        fn call(_: Context, _: usize, _: usize) i64 { return 0; }
-    }.call;
-
-    const result = ThreadPool(Context, i64).init(allocator, 0, work_fn, Context{}, 10, 5);
-    try std.testing.expectError(error.InvalidThreadCount, result);
+    try std.testing.expectEqual(@as(u32, 42), pool.getResults()[0]);
 }

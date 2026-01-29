@@ -54,7 +54,9 @@ pub fn cosinusAngle(p1: Vec3f32, p2: Vec3f32, p3: Vec3f32, p4: Vec3f32) f32 {
 ///
 /// Port of dssp.cpp:1504-1513.
 pub fn kappaAngle(ca_prev2: Vec3f32, ca: Vec3f32, ca_next2: Vec3f32) f32 {
-    const cosine = cosinusAngle(ca_prev2, ca, ca_next2, ca);
+    // C++ DSSP: cosinus_angle(cur.mCAlpha, prevPrev.mCAlpha, nextNext.mCAlpha, cur.mCAlpha)
+    // v12 = CA_i - CA_{i-2}, v34 = CA_{i+2} - CA_i
+    const cosine = cosinusAngle(ca, ca_prev2, ca_next2, ca);
     const clamped = math.clamp(cosine, -1.0, 1.0);
     return math.acos(clamped) * (180.0 / math.pi);
 }
@@ -137,20 +139,33 @@ test "cosinus angle - antiparallel vectors" {
 }
 
 test "kappa angle - straight chain" {
-    // Three CA atoms in a straight line → kappa = 180°
+    // Three CA atoms in a straight line → kappa = 0° (no direction change)
+    // C++ DSSP: cosinus_angle(CA_i, CA_{i-2}, CA_{i+2}, CA_i) measures
+    // angle between direction vectors (CA_i - CA_{i-2}) and (CA_{i+2} - CA_i)
     const ca_prev2 = Vec3f32{ .x = -2.0, .y = 0.0, .z = 0.0 };
     const ca = Vec3f32{ .x = 0.0, .y = 0.0, .z = 0.0 };
     const ca_next2 = Vec3f32{ .x = 2.0, .y = 0.0, .z = 0.0 };
 
     const angle = kappaAngle(ca_prev2, ca, ca_next2);
-    try std.testing.expectApproxEqAbs(@as(f32, 180.0), angle, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), angle, 0.01);
 }
 
 test "kappa angle - right angle" {
+    // 90° direction change → kappa = 90°
     const ca_prev2 = Vec3f32{ .x = -1.0, .y = 0.0, .z = 0.0 };
     const ca = Vec3f32{ .x = 0.0, .y = 0.0, .z = 0.0 };
     const ca_next2 = Vec3f32{ .x = 0.0, .y = 1.0, .z = 0.0 };
 
     const angle = kappaAngle(ca_prev2, ca, ca_next2);
     try std.testing.expectApproxEqAbs(@as(f32, 90.0), angle, 0.01);
+}
+
+test "kappa angle - complete reversal" {
+    // 180° direction change (U-turn) → kappa = 180°
+    const ca_prev2 = Vec3f32{ .x = -2.0, .y = 0.0, .z = 0.0 };
+    const ca = Vec3f32{ .x = 0.0, .y = 0.0, .z = 0.0 };
+    const ca_next2 = Vec3f32{ .x = -1.0, .y = 0.0, .z = 0.0 };
+
+    const angle = kappaAngle(ca_prev2, ca, ca_next2);
+    try std.testing.expectApproxEqAbs(@as(f32, 180.0), angle, 0.01);
 }

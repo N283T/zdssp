@@ -16,12 +16,14 @@ const StructureType = types.StructureType;
 // ---------------------------------------------------------------------------
 
 pub const DsspConfig = struct {
-    /// PP-II helix minimum stretch length (2 or 3)
-    pp_stretch: u32 = 2,
-    /// Prefer pi helices over alpha helices
-    prefer_pi_helices: bool = false,
+    /// PP-II helix minimum stretch length (2 or 3, default 3 matching C++ mkdssp)
+    pp_stretch: u32 = 3,
+    /// Prefer pi helices over alpha helices (matches C++ default)
+    prefer_pi_helices: bool = true,
     /// Calculate surface accessibility
     calculate_accessibility: bool = true,
+    /// Number of threads for accessibility calculation (0 = auto-detect)
+    n_threads: usize = 0,
 };
 
 // ---------------------------------------------------------------------------
@@ -102,7 +104,13 @@ pub const CalculateError = json_parser.ParseError || error{OutOfMemory};
 pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig) CalculateError!DsspResult {
     // Step 1: Parse JSON input
     const parse_result = try json_parser.parseJsonInput(allocator, json_data);
+    return calculateFromParseResult(allocator, parse_result, config);
+}
 
+/// Run the full DSSP algorithm on a pre-parsed structure.
+///
+/// This allows using any parser (JSON, mmCIF, PDB) that produces ParseResult.
+pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.ParseResult, config: DsspConfig) CalculateError!DsspResult {
     const residues = parse_result.residues;
     const ss_bonds = parse_result.ss_bonds;
     const side_chain_storage = parse_result.side_chain_storage;
@@ -121,13 +129,15 @@ pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig
     // Step 5: Calculate backbone geometry
     residue_mod.calculateGeometry(residues);
 
-    // Step 6: Mark SS bonds
+    // Step 6: Mark SS bonds - each bond gets a unique number shared by both cysteines
+    var ss_bond_number: u8 = 0;
     for (ss_bonds) |bond| {
         const idx1 = findResidue(residues, bond.chain1[0..bond.chain1_len], bond.seq1);
         const idx2 = findResidue(residues, bond.chain2[0..bond.chain2_len], bond.seq2);
         if (idx1 != null and idx2 != null) {
-            residues[idx1.?].ss_bridge_nr += 1;
-            residues[idx2.?].ss_bridge_nr += 1;
+            ss_bond_number += 1;
+            residues[idx1.?].ss_bridge_nr = ss_bond_number;
+            residues[idx2.?].ss_bridge_nr = ss_bond_number;
         }
     }
 
@@ -148,7 +158,7 @@ pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig
 
     // Step 12: Calculate surface accessibility (spatial hash grid optimized)
     if (config.calculate_accessibility) {
-        accessibility_mod.calculateAccessibilitiesOptimized(residues, allocator) catch return CalculateError.OutOfMemory;
+        accessibility_mod.calculateAccessibilitiesParallel(residues, allocator, config.n_threads) catch return CalculateError.OutOfMemory;
     }
 
     // Step 13: Collect statistics

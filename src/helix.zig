@@ -60,6 +60,13 @@ pub fn calculateAlphaHelices(residues: []Residue, prefer_pi_helices: bool) void 
         }
     }
 
+    // Step 1b: Set bend flags (C++ dssp.cpp:1162-1166 - after helix flags, before SS assignment)
+    for (residues) |*res| {
+        if (res.kappa) |k| {
+            res.bend = k > 70.0;
+        }
+    }
+
     // Step 2: Assign alpha helices (need 2 consecutive starts → 4 residues)
     if (n >= 5) {
         for (1..n) |i| {
