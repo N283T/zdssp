@@ -201,8 +201,8 @@ pub const MmcifParser = struct {
         };
         defer file.close();
 
-        const source = file.readToEndAlloc(self.allocator, MAX_FILE_SIZE) catch {
-            return ParseError.OutOfMemory;
+        const source = file.readToEndAlloc(self.allocator, MAX_FILE_SIZE) catch |err| {
+            return if (err == error.OutOfMemory) ParseError.OutOfMemory else ParseError.FileReadError;
         };
         defer self.allocator.free(source);
 
@@ -232,6 +232,11 @@ pub const MmcifParser = struct {
 
             switch (token) {
                 .value => |value| {
+                    // Defensive bounds check - skip if malformed data exceeds expected columns
+                    if (col >= loop_info.num_cols) {
+                        col = 0;
+                        continue;
+                    }
                     row_values[col] = value;
                     col += 1;
 
@@ -274,6 +279,11 @@ pub const MmcifParser = struct {
 
             switch (token) {
                 .value => |value| {
+                    // Defensive bounds check - skip if malformed data exceeds expected columns
+                    if (col >= loop_info.num_cols) {
+                        col = 0;
+                        continue;
+                    }
                     row_values[col] = value;
                     col += 1;
 
@@ -381,9 +391,12 @@ pub const MmcifParser = struct {
     fn parseAtomSiteColumns(self: *MmcifParser, tags: []const []const u8) AtomSiteColumns {
         _ = self;
         var columns = AtomSiteColumns{};
+        const prefix = "_atom_site.";
 
         for (tags, 0..) |tag, i| {
-            const field = tag["_atom_site.".len..];
+            // Skip tags that don't have the expected prefix length
+            if (tag.len <= prefix.len) continue;
+            const field = tag[prefix.len..];
 
             if (eqlIgnoreCase(field, "Cartn_x")) {
                 columns.cartn_x = i;
@@ -427,9 +440,12 @@ pub const MmcifParser = struct {
     fn parseStructConnColumns(self: *MmcifParser, tags: []const []const u8) StructConnColumns {
         _ = self;
         var columns = StructConnColumns{};
+        const prefix = "_struct_conn.";
 
         for (tags, 0..) |tag, i| {
-            const field = tag["_struct_conn.".len..];
+            // Skip tags that don't have the expected prefix length
+            if (tag.len <= prefix.len) continue;
+            const field = tag[prefix.len..];
 
             if (eqlIgnoreCase(field, "conn_type_id")) {
                 columns.conn_type_id = i;

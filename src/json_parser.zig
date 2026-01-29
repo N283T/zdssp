@@ -123,8 +123,8 @@ pub fn parseJsonInput(allocator: Allocator, json_data: []const u8) ParseError!Pa
         @memcpy(res.chain_id[0..cid_len], jr.chain_id[0..cid_len]);
         res.chain_id_len = @intCast(cid_len);
 
-        // Sequence ID
-        res.seq_id = @intCast(jr.seq_id);
+        // Sequence ID - use safe cast to handle potential overflow
+        res.seq_id = std.math.cast(i32, jr.seq_id) orelse return ParseError.InvalidJson;
 
         // Compound ID
         const cpd_len = @min(jr.compound_id.len, 4);
@@ -188,12 +188,12 @@ pub fn parseJsonInput(allocator: Allocator, json_data: []const u8) ParseError!Pa
             const c1_len = @min(jb.chain1.len, 4);
             @memcpy(bond.chain1[0..c1_len], jb.chain1[0..c1_len]);
             bond.chain1_len = @intCast(c1_len);
-            bond.seq1 = @intCast(jb.seq1);
+            bond.seq1 = std.math.cast(i32, jb.seq1) orelse return ParseError.InvalidJson;
 
             const c2_len = @min(jb.chain2.len, 4);
             @memcpy(bond.chain2[0..c2_len], jb.chain2[0..c2_len]);
             bond.chain2_len = @intCast(c2_len);
-            bond.seq2 = @intCast(jb.seq2);
+            bond.seq2 = std.math.cast(i32, jb.seq2) orelse return ParseError.InvalidJson;
 
             ss_bonds[i] = bond;
         }

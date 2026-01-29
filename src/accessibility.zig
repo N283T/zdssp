@@ -170,7 +170,8 @@ fn calculateAtomSurfaceSimd(
     const radius = atom_radius + types.kRadiusWater;
     var surface: f32 = 0.0;
 
-    const batch_size = 8;
+    // Use CPU-optimal vector width detected at compile time
+    const batch_size = simd.vec_len;
     const n_full_batches = neighbours.len / batch_size;
 
     for (surface_dots.points) |dot| {
@@ -178,18 +179,18 @@ fn calculateAtomSurfaceSimd(
 
         var free = true;
 
-        // Process neighbors in batches of 8 using SIMD
+        // Process neighbors in batches using SIMD (width determined by CPU features)
         var batch_idx: usize = 0;
         while (batch_idx < n_full_batches) : (batch_idx += 1) {
             const batch_start = batch_idx * batch_size;
 
             // Build batched coordinate arrays and radii
-            var nb_xs: [8]f32 = undefined;
-            var nb_ys: [8]f32 = undefined;
-            var nb_zs: [8]f32 = undefined;
-            var radii_sq: [8]f32 = undefined;
+            var nb_xs: [batch_size]f32 = undefined;
+            var nb_ys: [batch_size]f32 = undefined;
+            var nb_zs: [batch_size]f32 = undefined;
+            var radii_sq: [batch_size]f32 = undefined;
 
-            inline for (0..8) |i| {
+            inline for (0..batch_size) |i| {
                 const nb = neighbours[batch_start + i];
                 nb_xs[i] = nb.location.x;
                 nb_ys[i] = nb.location.y;
@@ -198,7 +199,8 @@ fn calculateAtomSurfaceSimd(
             }
 
             // Check if test point is buried by any neighbor in this batch
-            if (simd.isPointBuriedBatch8(
+            if (simd.isPointBuriedBatch(
+                batch_size,
                 test_point.x,
                 test_point.y,
                 test_point.z,
@@ -479,11 +481,15 @@ pub fn calculateAccessibilitiesOptimized(residues: []Residue, allocator: Allocat
 // ---------------------------------------------------------------------------
 
 /// Context passed to each worker thread
+///
+/// Thread safety: All fields except `results` are read-only from workers' perspective.
+/// The `results` slice is partitioned so each worker writes to a disjoint range,
+/// eliminating the need for synchronization. Workers never read from `results`.
 const ParallelContext = struct {
     residues: []const Residue,
     residue_neighbors: []const []const u32,
     residue_aabbs: []const AABB, // Pre-computed AABBs for all residues
-    results: []f32,
+    results: []f32, // Each worker writes to disjoint range [start..end]
     allocator: Allocator,
 };
 
@@ -592,10 +598,9 @@ fn addNeighbourToBuffer(
     nb_radius: f32,
 ) usize {
     if (count >= buffer.len) {
-        // Buffer full - this should not happen with typical proteins
-        // If this triggers, increase buffer size or use dynamic allocation
-        std.debug.assert(false);
-        return count;
+        // Buffer full - this indicates an unusually dense region
+        // Panic in all builds to ensure we don't silently produce incorrect results
+        @panic("NeighbourAtom buffer overflow - increase buffer size or use dynamic allocation");
     }
 
     const nb_extended = nb_radius + types.kRadiusWater;

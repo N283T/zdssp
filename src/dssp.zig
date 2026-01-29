@@ -130,7 +130,8 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
     residue_mod.calculateGeometry(residues);
 
     // Step 6: Mark SS bonds - each bond gets a unique number shared by both cysteines
-    var ss_bond_number: u8 = 0;
+    // Use u16 to support proteins with more than 255 disulfide bonds
+    var ss_bond_number: u16 = 0;
     for (ss_bonds) |bond| {
         const idx1 = findResidue(residues, bond.chain1[0..bond.chain1_len], bond.seq1);
         const idx2 = findResidue(residues, bond.chain2[0..bond.chain2_len], bond.seq2);

@@ -75,7 +75,7 @@ pub const Residue = struct {
     // -- Other --
     accessibility: f32 = 0.0,
     chain_break: ChainBreakType = .none,
-    ss_bridge_nr: u8 = 0,
+    ss_bridge_nr: u16 = 0,
     complete: bool = false,
 
     // -- Helpers --

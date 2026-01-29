@@ -165,8 +165,8 @@ pub const PdbParser = struct {
         };
         defer file.close();
 
-        const source = file.readToEndAlloc(self.allocator, MAX_FILE_SIZE) catch {
-            return ParseError.OutOfMemory;
+        const source = file.readToEndAlloc(self.allocator, MAX_FILE_SIZE) catch |err| {
+            return if (err == error.OutOfMemory) ParseError.OutOfMemory else ParseError.FileReadError;
         };
         defer self.allocator.free(source);
 
