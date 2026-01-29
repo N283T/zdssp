@@ -163,7 +163,7 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
     }
 
     // Step 13: Collect statistics
-    const stats = collectStatistics(residues, ss_bonds, near_pairs);
+    const stats = collectStatistics(residues, ss_bonds);
 
     return DsspResult{
         .residues = residues,
@@ -188,7 +188,7 @@ fn findResidue(residues: []const Residue, chain_id: []const u8, seq_id: i32) ?us
     return null;
 }
 
-fn collectStatistics(residues: []const Residue, ss_bonds: []const json_parser.SSBond, pairs: [][2]u32) Statistics {
+fn collectStatistics(residues: []const Residue, ss_bonds: []const json_parser.SSBond) Statistics {
     var stats = Statistics{};
     stats.total_residues = @intCast(residues.len);
     stats.ss_bond_count = @intCast(ss_bonds.len);
@@ -207,8 +207,6 @@ fn collectStatistics(residues: []const Residue, ss_bonds: []const json_parser.SS
             }
         }
     }
-
-    _ = pairs;
 
     return stats;
 }
