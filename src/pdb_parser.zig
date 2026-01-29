@@ -343,8 +343,8 @@ pub const PdbParser = struct {
             // Residue type
             res.residue_type = ResidueType.fromCompoundId(comp_trimmed);
 
-            // Sequential number
-            res.number = @intCast(res_idx);
+            // Sequential number - use safe cast for defensive programming
+            res.number = std.math.cast(u32, res_idx) orelse return ParseError.OutOfMemory;
 
             // Process atoms for this residue
             var atom_count: u8 = 0;

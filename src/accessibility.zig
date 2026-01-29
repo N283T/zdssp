@@ -623,7 +623,6 @@ fn addNeighbourToBuffer(
 
 /// Calculate surface accessibility for all residues using parallel threads.
 /// n_threads: 0 = auto-detect (default), 1 = single-threaded, N = use N threads
-/// n_threads: 0 = auto-detect (default), 1 = single-threaded, N = use N threads
 pub fn calculateAccessibilitiesParallel(residues: []Residue, allocator: Allocator, n_threads_config: usize) !void {
     const n = residues.len;
     if (n == 0) return;
