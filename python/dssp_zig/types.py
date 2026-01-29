@@ -171,3 +171,35 @@ class DsspResult:
     def get_accessibility(self) -> list[float]:
         """Get accessibility values for all residues."""
         return [r.accessibility for r in self.residues]
+
+
+@dataclass(frozen=True)
+class FileResult:
+    """Result for a single file in batch processing."""
+
+    filename: str
+    n_residues: int
+    dssp_time_ms: float
+    status: str  # "ok" or "err"
+    error_msg: str | None = None
+
+
+@dataclass(frozen=True)
+class BatchResult:
+    """Aggregate result for batch processing."""
+
+    total_files: int
+    successful: int
+    failed: int
+    total_dssp_time_ms: float
+    total_time_ms: float
+    file_results: tuple[FileResult, ...]
+    results: dict[str, DsspResult]  # filename -> DsspResult for successful files
+    stderr: str | None = None  # Captured stderr from dssp_zig process
+
+    @property
+    def throughput(self) -> float:
+        """Files per second."""
+        if self.total_time_ms > 0:
+            return self.successful / (self.total_time_ms / 1000.0)
+        return 0.0

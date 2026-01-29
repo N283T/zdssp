@@ -4,8 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from dssp_zig import DsspResult, calculate, calculate_from_file
-from dssp_zig.types import Angles, HBond, Residue, Statistics
+from dssp_zig import (
+    BatchResult,
+    DsspResult,
+    calculate,
+    calculate_batch,
+    calculate_from_file,
+)
+from dssp_zig.types import Angles, FileResult, HBond, Residue, Statistics
 
 # Path to test data (relative to repo root)
 TEST_DATA_DIR = Path(__file__).parent.parent.parent / "test_data"
@@ -230,3 +236,96 @@ class TestExecutableNotFound:
         """Test error when input file is not found."""
         with pytest.raises(FileNotFoundError, match="Input file not found"):
             calculate_from_file("/nonexistent/file.pdb")
+
+
+class TestBatchTypes:
+    """Test batch result types."""
+
+    def test_file_result_ok(self) -> None:
+        fr = FileResult(
+            filename="test.cif", n_residues=100, dssp_time_ms=50.0, status="ok"
+        )
+        assert fr.filename == "test.cif"
+        assert fr.n_residues == 100
+        assert fr.status == "ok"
+        assert fr.error_msg is None
+
+    def test_file_result_error(self) -> None:
+        fr = FileResult(
+            filename="bad.cif",
+            n_residues=0,
+            dssp_time_ms=0.0,
+            status="err",
+            error_msg="parse failed",
+        )
+        assert fr.status == "err"
+        assert fr.error_msg == "parse failed"
+
+    def test_batch_result_throughput(self) -> None:
+        br = BatchResult(
+            total_files=10,
+            successful=8,
+            failed=2,
+            total_dssp_time_ms=800.0,
+            total_time_ms=1000.0,  # 1 second
+            file_results=(),
+            results={},
+        )
+        assert br.throughput == 8.0  # 8 files per second
+
+
+@pytest.mark.skipif(
+    not TEST_DATA_DIR.exists(),
+    reason="Test data directory not available",
+)
+class TestCalculateBatch:
+    """Test calculate_batch function."""
+
+    def test_batch_cif_files(self) -> None:
+        """Test batch processing of mmCIF files."""
+        result = calculate_batch(TEST_DATA_DIR, input_format="cif", quiet=True)
+
+        # Should have processed some files
+        assert result.total_files > 0
+        assert result.successful > 0
+        assert result.total_time_ms > 0
+
+        # Check results dict
+        for _name, dssp_result in result.results.items():
+            assert isinstance(dssp_result, DsspResult)
+            assert dssp_result.statistics.total_residues > 0
+
+    def test_batch_with_output_dir(self, tmp_path: Path) -> None:
+        """Test batch processing with output directory."""
+        output_dir = tmp_path / "output"
+
+        result = calculate_batch(
+            TEST_DATA_DIR,
+            output_dir=output_dir,
+            input_format="cif",
+            quiet=True,
+        )
+
+        assert result.successful > 0
+
+        # Check output files exist
+        output_files = list(output_dir.glob("*.dssp.json"))
+        assert len(output_files) == result.successful
+
+    def test_batch_no_accessibility(self) -> None:
+        """Test batch processing with accessibility disabled."""
+        result = calculate_batch(
+            TEST_DATA_DIR,
+            input_format="cif",
+            no_accessibility=True,
+            quiet=True,
+        )
+
+        # All results should have zero accessibility
+        for dssp_result in result.results.values():
+            assert all(r.accessibility == 0.0 for r in dssp_result.residues)
+
+    def test_batch_nonexistent_dir(self) -> None:
+        """Test error when input directory doesn't exist."""
+        with pytest.raises(FileNotFoundError, match="Input directory not found"):
+            calculate_batch("/nonexistent/directory")
