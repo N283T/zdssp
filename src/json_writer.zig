@@ -122,7 +122,7 @@ pub fn writeLegacy(writer: anytype, result: *const DsspResult) !void {
 
         // Residue type - cysteines with SS-bridges get lowercase letters
         const code: u8 = if (res.residue_type == .cys and res.ss_bridge_nr > 0)
-            'a' + ((res.ss_bridge_nr - 1) % 26)
+            'a' + @as(u8, @intCast((res.ss_bridge_nr - 1) % 26))
         else
             res.residue_type.toChar();
         try writer.print("{c}  ", .{code});

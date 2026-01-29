@@ -479,11 +479,15 @@ pub fn calculateAccessibilitiesOptimized(residues: []Residue, allocator: Allocat
 // ---------------------------------------------------------------------------
 
 /// Context passed to each worker thread
+///
+/// Thread safety: All fields except `results` are read-only from workers' perspective.
+/// The `results` slice is partitioned so each worker writes to a disjoint range,
+/// eliminating the need for synchronization. Workers never read from `results`.
 const ParallelContext = struct {
     residues: []const Residue,
     residue_neighbors: []const []const u32,
     residue_aabbs: []const AABB, // Pre-computed AABBs for all residues
-    results: []f32,
+    results: []f32, // Each worker writes to disjoint range [start..end]
     allocator: Allocator,
 };
 
@@ -592,10 +596,9 @@ fn addNeighbourToBuffer(
     nb_radius: f32,
 ) usize {
     if (count >= buffer.len) {
-        // Buffer full - this should not happen with typical proteins
-        // If this triggers, increase buffer size or use dynamic allocation
-        std.debug.assert(false);
-        return count;
+        // Buffer full - this indicates an unusually dense region
+        // Panic in all builds to ensure we don't silently produce incorrect results
+        @panic("NeighbourAtom buffer overflow - increase buffer size or use dynamic allocation");
     }
 
     const nb_extended = nb_radius + types.kRadiusWater;

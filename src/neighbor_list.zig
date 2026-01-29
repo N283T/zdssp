@@ -118,13 +118,19 @@ pub const CellList = struct {
     }
 
     fn getCellIndex(self: CellList, pos: Vec3f32) usize {
-        const ix = @as(usize, @intFromFloat(@max(@as(f32, 0.0), (pos.x - self.x_min) / self.cell_size)));
-        const iy = @as(usize, @intFromFloat(@max(@as(f32, 0.0), (pos.y - self.y_min) / self.cell_size)));
-        const iz = @as(usize, @intFromFloat(@max(@as(f32, 0.0), (pos.z - self.z_min) / self.cell_size)));
+        // Compute cell coordinates with clamping to valid range
+        // Clamp before integer conversion to avoid overflow with extreme coordinates
+        const max_x: f32 = @floatFromInt(self.nx - 1);
+        const max_y: f32 = @floatFromInt(self.ny - 1);
+        const max_z: f32 = @floatFromInt(self.nz - 1);
 
-        const cix = @min(ix, self.nx - 1);
-        const ciy = @min(iy, self.ny - 1);
-        const ciz = @min(iz, self.nz - 1);
+        const raw_x = (pos.x - self.x_min) / self.cell_size;
+        const raw_y = (pos.y - self.y_min) / self.cell_size;
+        const raw_z = (pos.z - self.z_min) / self.cell_size;
+
+        const cix = @as(usize, @intFromFloat(@max(0.0, @min(raw_x, max_x))));
+        const ciy = @as(usize, @intFromFloat(@max(0.0, @min(raw_y, max_y))));
+        const ciz = @as(usize, @intFromFloat(@max(0.0, @min(raw_z, max_z))));
 
         return ciz * self.nx * self.ny + ciy * self.nx + cix;
     }
@@ -164,8 +170,6 @@ pub fn findNearPairsGrid(
     allocator: Allocator,
 ) ![][2]u32 {
     if (ca_positions.len < 2) {
-        const empty: [][2]u32 = &.{};
-        _ = empty;
         return allocator.alloc([2]u32, 0);
     }
 
