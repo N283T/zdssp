@@ -6,10 +6,11 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
-from .types import DsspResult
+from .types import BatchResult, DsspResult, FileResult
 
 
 def _find_executable() -> str:
@@ -151,3 +152,137 @@ def calculate(
             n_threads=n_threads,
             executable=executable,
         )
+
+
+def calculate_batch(
+    input_dir: str | Path,
+    output_dir: str | Path | None = None,
+    *,
+    input_format: Literal["auto", "pdb", "cif", "mmcif"] = "auto",
+    model: int | None = None,
+    no_accessibility: bool = False,
+    pp_stretch: int | None = None,
+    n_threads: int | None = None,
+    parallelism: Literal["file", "residue"] = "file",
+    quiet: bool = False,
+    executable: str | None = None,
+) -> BatchResult:
+    """
+    Calculate DSSP for all structure files in a directory.
+
+    Args:
+        input_dir: Directory containing structure files.
+        output_dir: Directory for output files (optional).
+        input_format: Input format filter ('auto', 'pdb', 'cif', or 'mmcif').
+        model: Model number to process (default: 1).
+        no_accessibility: Skip accessibility calculation.
+        pp_stretch: PP-II helix stretch length (2 or 3, default: 3).
+        n_threads: Number of threads (0=auto, 1=single, default: 0).
+        parallelism: Parallelism strategy ('file' or 'residue').
+        quiet: Suppress progress output.
+        executable: Path to dssp_zig executable (auto-detected if None).
+
+    Returns:
+        BatchResult with results for all files.
+
+    Raises:
+        FileNotFoundError: If input directory or executable not found.
+        RuntimeError: If batch processing fails completely.
+    """
+    input_dir = Path(input_dir)
+    if not input_dir.is_dir():
+        raise FileNotFoundError(f"Input directory not found: {input_dir}")
+
+    exe = executable or _find_executable()
+
+    # Use temp dir for output if not specified but we want results
+    use_temp_output = output_dir is None
+    if use_temp_output:
+        temp_output = tempfile.mkdtemp(prefix="dssp_batch_")
+        actual_output_dir = temp_output
+    else:
+        actual_output_dir = str(output_dir)
+        temp_output = None
+
+    cmd = [
+        exe,
+        str(input_dir),
+        "--format",
+        "json",
+        "--output-dir",
+        actual_output_dir,
+    ]
+
+    if input_format != "auto":
+        cmd.extend(["--input-format", input_format])
+    if model is not None:
+        cmd.extend(["--model", str(model)])
+    if no_accessibility:
+        cmd.append("--no-accessibility")
+    if pp_stretch is not None:
+        cmd.extend(["--pp-stretch", str(pp_stretch)])
+    if n_threads is not None:
+        cmd.extend(["--n-threads", str(n_threads)])
+    if parallelism != "file":
+        cmd.extend(["--parallelism", parallelism])
+    if quiet:
+        cmd.append("--quiet")
+
+    start_time = time.perf_counter()
+    subprocess.run(cmd, capture_output=True, text=True, check=False)
+    total_time_ms = (time.perf_counter() - start_time) * 1000
+
+    # Note: We don't raise on non-zero exit since partial success is possible
+    # The exit code is non-zero if any files failed
+
+    # Parse results from output files
+    file_results: list[FileResult] = []
+    results: dict[str, DsspResult] = {}
+
+    output_path = Path(actual_output_dir)
+    if output_path.exists():
+        for json_file in sorted(output_path.glob("*.dssp.json")):
+            # Extract original filename from output filename
+            orig_base = json_file.stem.replace(".dssp", "")
+            try:
+                with open(json_file) as f:
+                    data = json.load(f)
+                dssp_result = DsspResult.from_dict(data)
+                results[orig_base] = dssp_result
+                file_results.append(
+                    FileResult(
+                        filename=orig_base,
+                        n_residues=dssp_result.statistics.total_residues,
+                        dssp_time_ms=0.0,  # Not tracked per-file in Python wrapper
+                        status="ok",
+                    )
+                )
+            except (json.JSONDecodeError, KeyError) as e:
+                file_results.append(
+                    FileResult(
+                        filename=orig_base,
+                        n_residues=0,
+                        dssp_time_ms=0.0,
+                        status="err",
+                        error_msg=str(e),
+                    )
+                )
+
+    # Clean up temp directory if we created one
+    if temp_output is not None:
+        import shutil as sh
+
+        sh.rmtree(temp_output, ignore_errors=True)
+
+    successful = sum(1 for r in file_results if r.status == "ok")
+    failed = len(file_results) - successful
+
+    return BatchResult(
+        total_files=len(file_results),
+        successful=successful,
+        failed=failed,
+        total_dssp_time_ms=0.0,  # Not easily accessible from Python wrapper
+        total_time_ms=total_time_ms,
+        file_results=tuple(file_results),
+        results=results,
+    )

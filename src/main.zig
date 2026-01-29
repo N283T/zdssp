@@ -5,6 +5,7 @@ const json_writer = dssp_zig.json_writer;
 const json_parser = dssp_zig.json_parser;
 const mmcif_parser = dssp_zig.mmcif_parser;
 const pdb_parser = dssp_zig.pdb_parser;
+const batch = dssp_zig.batch;
 
 /// Maximum file size for reading (100 MB)
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
@@ -78,6 +79,22 @@ pub fn main() !void {
             i += 1;
             if (i >= args.len) return fatal("--n-threads requires a number");
             config.n_threads = std.fmt.parseInt(usize, args[i], 10) catch return fatal("--n-threads must be a non-negative integer");
+        } else if (std.mem.eql(u8, arg, "--output-dir")) {
+            i += 1;
+            if (i >= args.len) return fatal("--output-dir requires a directory path");
+            config.output_dir = args[i];
+        } else if (std.mem.eql(u8, arg, "--parallelism")) {
+            i += 1;
+            if (i >= args.len) return fatal("--parallelism requires 'file' or 'residue'");
+            if (std.mem.eql(u8, args[i], "file")) {
+                config.parallelism = .file;
+            } else if (std.mem.eql(u8, args[i], "residue")) {
+                config.parallelism = .residue;
+            } else {
+                return fatal("--parallelism must be 'file' or 'residue'");
+            }
+        } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
+            config.quiet = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             printUsage();
             return;
@@ -98,6 +115,18 @@ pub fn main() !void {
 
     const input_path = config.input_path.?;
 
+    // Check if input is a directory (batch mode)
+    const is_directory = blk: {
+        const stat = std.fs.cwd().statFile(input_path) catch break :blk false;
+        break :blk stat.kind == .directory;
+    };
+
+    if (is_directory) {
+        // Batch mode
+        return runBatchMode(allocator, input_path, config);
+    }
+
+    // Single file mode
     // Auto-detect input format from extension if not specified
     const input_format = config.input_format orelse detectFormat(input_path);
 
@@ -230,13 +259,52 @@ const CliConfig = struct {
     model_num: ?u32 = 1,
     show_timing: bool = false,
     n_threads: usize = 0, // 0 = auto-detect
+    // Batch mode options
+    output_dir: ?[]const u8 = null,
+    parallelism: batch.Parallelism = .file,
+    quiet: bool = false,
 };
+
+/// Run batch processing on a directory
+fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: CliConfig) !void {
+    const batch_config = batch.BatchConfig{
+        .n_threads = config.n_threads,
+        .parallelism = config.parallelism,
+        .input_format = if (config.input_format) |fmt| switch (fmt) {
+            .json => batch.InputFormat.json,
+            .mmcif => batch.InputFormat.mmcif,
+            .pdb => batch.InputFormat.pdb,
+        } else batch.InputFormat.auto,
+        .output_format = config.output_format,
+        .pp_stretch = config.pp_stretch,
+        .model_num = config.model_num,
+        .calculate_accessibility = !config.no_accessibility,
+        .show_timing = config.show_timing,
+        .quiet = config.quiet,
+    };
+
+    var result = batch.runBatch(allocator, input_dir, config.output_dir, batch_config) catch |err| {
+        std.debug.print("Batch processing failed: {}\n", .{err});
+        return fatal("Batch processing failed");
+    };
+    defer result.deinit();
+
+    // Print summary unless quiet
+    if (!config.quiet) {
+        result.printSummary(config.show_timing);
+    }
+
+    // Exit with error if any files failed
+    if (result.failed > 0) {
+        std.process.exit(1);
+    }
+}
 
 fn printUsage() void {
     const usage =
         \\dssp-zig: Dictionary of Secondary Structure of Proteins
         \\
-        \\Usage: dssp_zig [OPTIONS] [INPUT_FILE]
+        \\Usage: dssp_zig [OPTIONS] [INPUT_FILE_OR_DIR]
         \\
         \\Supported input formats:
         \\  - mmCIF (.cif, .mmcif)
@@ -244,8 +312,8 @@ fn printUsage() void {
         \\  - JSON (.json) - internal format with pre-parsed atoms
         \\
         \\Options:
-        \\  -i, --input FILE       Input structure file
-        \\  -o, --output FILE      Output file (default: stdout)
+        \\  -i, --input FILE       Input structure file or directory
+        \\  -o, --output FILE      Output file (default: stdout, single file mode only)
         \\  -f, --format FORMAT    Output format: json or legacy (default: json)
         \\      --input-format FMT Input format: json, cif, mmcif, or pdb (auto-detected)
         \\      --model N          Model number to process (default: 1)
@@ -255,10 +323,17 @@ fn printUsage() void {
         \\      --timing           Show timing breakdown (parse, dssp, total)
         \\  -h, --help             Show this help
         \\
+        \\Batch mode options (when input is a directory):
+        \\      --output-dir DIR   Output directory for batch results
+        \\      --parallelism MODE Parallelism: file (default) or residue
+        \\  -q, --quiet            Suppress progress output
+        \\
         \\Examples:
         \\  dssp_zig 1CRN.cif                      # Process mmCIF, output JSON
         \\  dssp_zig 1CRN.pdb -f legacy            # Process PDB, output legacy format
         \\  dssp_zig 1CRN.cif -o result.dssp -f legacy
+        \\  dssp_zig ./structures/ --output-dir ./results/  # Batch process directory
+        \\  dssp_zig ./structures/ --parallelism file -q    # Parallel batch, quiet mode
         \\
     ;
     std.debug.print("{s}", .{usage});
