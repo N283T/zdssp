@@ -57,9 +57,39 @@ pub fn distanceSquaredBatch4(
     return dx * dx + dy * dy + dz * dz;
 }
 
-/// Check if a surface test point is buried by any of 4 neighbor atoms.
+/// Generic batch point burial check using comptime-known batch size.
 ///
 /// Returns true if the test point is within radius_sq of any neighbor.
+pub fn isPointBuriedBatch(
+    comptime N: usize,
+    test_x: f32,
+    test_y: f32,
+    test_z: f32,
+    nb_xs: [N]f32,
+    nb_ys: [N]f32,
+    nb_zs: [N]f32,
+    radii_sq: [N]f32,
+) bool {
+    const rx: @Vector(N, f32) = @splat(test_x);
+    const ry: @Vector(N, f32) = @splat(test_y);
+    const rz: @Vector(N, f32) = @splat(test_z);
+
+    const vx: @Vector(N, f32) = nb_xs;
+    const vy: @Vector(N, f32) = nb_ys;
+    const vz: @Vector(N, f32) = nb_zs;
+
+    const dx = vx - rx;
+    const dy = vy - ry;
+    const dz = vz - rz;
+
+    const dist_sq = dx * dx + dy * dy + dz * dz;
+    const radii_v: @Vector(N, f32) = radii_sq;
+    const inside = dist_sq < radii_v;
+    return @reduce(.Or, inside);
+}
+
+/// Check if a surface test point is buried by any of 4 neighbor atoms.
+/// Wrapper for backward compatibility.
 pub fn isPointBuriedBatch4(
     test_x: f32,
     test_y: f32,
@@ -69,15 +99,11 @@ pub fn isPointBuriedBatch4(
     nb_zs: [4]f32,
     radii_sq: [4]f32,
 ) bool {
-    const dist_sq = distanceSquaredBatch4(test_x, test_y, test_z, nb_xs, nb_ys, nb_zs);
-    const dist_v: @Vector(4, f32) = dist_sq;
-    const radii_v: @Vector(4, f32) = radii_sq;
-
-    const inside = dist_v < radii_v;
-    return @reduce(.Or, inside);
+    return isPointBuriedBatch(4, test_x, test_y, test_z, nb_xs, nb_ys, nb_zs, radii_sq);
 }
 
 /// Check if a surface test point is buried by any of 8 neighbor atoms.
+/// Wrapper for backward compatibility.
 pub fn isPointBuriedBatch8(
     test_x: f32,
     test_y: f32,
@@ -87,22 +113,7 @@ pub fn isPointBuriedBatch8(
     nb_zs: [8]f32,
     radii_sq: [8]f32,
 ) bool {
-    const rx: @Vector(8, f32) = @splat(test_x);
-    const ry: @Vector(8, f32) = @splat(test_y);
-    const rz: @Vector(8, f32) = @splat(test_z);
-
-    const vx: @Vector(8, f32) = nb_xs;
-    const vy: @Vector(8, f32) = nb_ys;
-    const vz: @Vector(8, f32) = nb_zs;
-
-    const dx = vx - rx;
-    const dy = vy - ry;
-    const dz = vz - rz;
-
-    const dist_sq = dx * dx + dy * dy + dz * dz;
-    const radii_v: @Vector(8, f32) = radii_sq;
-    const inside = dist_sq < radii_v;
-    return @reduce(.Or, inside);
+    return isPointBuriedBatch(8, test_x, test_y, test_z, nb_xs, nb_ys, nb_zs, radii_sq);
 }
 
 // ---------------------------------------------------------------------------
