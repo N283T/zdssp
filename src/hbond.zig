@@ -53,13 +53,10 @@ pub fn calculateHBondEnergy(residues: []Residue, donor_idx: u32, acceptor_idx: u
         energy = types.kMinHBondEnergy;
     }
 
-    // Only record if it qualifies as an H-bond
-    if (energy >= types.kMaxHBondEnergy) return energy;
-
-    // Update donor's best 2 acceptors
+    // Always record best-2 energies in tracking arrays, even weak ones.
+    // C++ DSSP stores all computed energies, the threshold is only applied
+    // when testing if a bond exists (testBond). This matches dssp.cpp:749-773.
     updateHBondPair(&residues[donor_idx].hbond_acceptor, acceptor_idx, energy);
-
-    // Update acceptor's best 2 donors
     updateHBondPair(&residues[acceptor_idx].hbond_donor, donor_idx, energy);
 
     return energy;
@@ -162,7 +159,11 @@ pub fn findNearPairsOptimized(residues: []const Residue, allocator: Allocator) !
 // ---------------------------------------------------------------------------
 
 /// Calculate H-bond energies for all near pairs.
-/// Each pair (i, j) is tested in both directions: i→j and j→i.
+///
+/// Each pair (i, j) is tested with i as donor. The reverse direction (j as
+/// donor) is only tested when j != i + 1, matching C++ DSSP behaviour
+/// (dssp.cpp:792). Adjacent residues share a peptide bond so the back-
+/// donation NH(i+1)→CO(i) is not a meaningful H-bond.
 pub fn calculateHBondEnergies(residues: []Residue, pairs: [][2]u32) void {
     for (pairs) |pair| {
         const i = pair[0];
@@ -170,8 +171,10 @@ pub fn calculateHBondEnergies(residues: []Residue, pairs: [][2]u32) void {
 
         // Test i as donor, j as acceptor
         _ = calculateHBondEnergy(residues, i, j);
-        // Test j as donor, i as acceptor
-        _ = calculateHBondEnergy(residues, j, i);
+        // Test j as donor, i as acceptor (skip for adjacent residues)
+        if (j != i + 1) {
+            _ = calculateHBondEnergy(residues, j, i);
+        }
     }
 }
 

@@ -109,87 +109,154 @@ fn writeHBond(writer: anytype, name: []const u8, hb: types.HBond, trailing_comma
 // ---------------------------------------------------------------------------
 
 /// Write DSSP result in legacy text format (fixed-width columns).
+/// Matches C++ DSSP output format from dssp-io.cpp.
 pub fn writeLegacy(writer: anytype, result: *const DsspResult) !void {
-    // Header
+    // Header line
     try writer.writeAll("  #  RESIDUE AA STRUCTURE BP1 BP2  ACC     N-H-->O    O-->H-N    N-H-->O    O-->H-N    TCO  KAPPA ALPHA  PHI   PSI    X-CA   Y-CA   Z-CA\n");
 
     for (result.residues, 0..) |res, i| {
-        try writer.print("{d:>5} ", .{i + 1});
-        try writer.print("{d:>4} ", .{res.seq_id});
-        try writer.print("{s} ", .{res.getChainId()});
-        try writer.print("{c}  ", .{res.residue_type.toChar()});
+        // Columns: nr (5), seq_num (5), ins_code (1), strand_id (1), space, code (1)
+        // seq_id is signed but print without sign prefix (just like C++)
+        const seq_id_unsigned: u32 = if (res.seq_id < 0) 0 else @intCast(res.seq_id);
+        try writer.print("{:>5}{:>5} {s} ", .{ i + 1, seq_id_unsigned, res.getChainId() });
+
+        // Residue type - cysteines with SS-bridges get lowercase letters
+        const code: u8 = if (res.residue_type == .cys and res.ss_bridge_nr > 0)
+            'a' + ((res.ss_bridge_nr - 1) % 26)
+        else
+            res.residue_type.toChar();
+        try writer.print("{c}  ", .{code});
+
+        // SS type character
         try writer.print("{c}", .{res.secondary_structure.toChar()});
 
-        for (res.helix_flags) |flag| {
+        // Helix flags in C++ order: PP (helix[3]), 3-10 (helix[0]), alpha (helix[1]), pi (helix[2])
+        const helix_order = [_]struct { idx: usize, mid: u8 }{
+            .{ .idx = 3, .mid = 'P' }, // PP-II
+            .{ .idx = 0, .mid = '3' }, // 3-10 helix
+            .{ .idx = 1, .mid = '4' }, // alpha helix
+            .{ .idx = 2, .mid = '5' }, // pi helix
+        };
+        for (helix_order) |ht| {
+            const flag = res.helix_flags[ht.idx];
             const c: u8 = switch (flag) {
                 .none => ' ',
                 .start => '>',
                 .end => '<',
                 .start_and_end => 'X',
-                .middle => '3',
+                .middle => ht.mid,
             };
             try writer.print("{c}", .{c});
         }
 
+        // Bend character
         const bend_c: u8 = if (res.bend) 'S' else ' ';
         try writer.print("{c}", .{bend_c});
 
+        // Chirality character (from alpha angle sign)
+        const chirality: u8 = if (res.alpha) |alpha| (if (alpha < 0) '-' else '+') else ' ';
+        try writer.print("{c}", .{chirality});
+
+        // Bridge labels
+        for (res.beta_partner) |bp| {
+            if (bp.residue_index != null and bp.ladder > 0) {
+                const label: u8 = if (bp.parallel)
+                    'a' + @as(u8, @intCast((bp.ladder - 1) % 26))
+                else
+                    'A' + @as(u8, @intCast((bp.ladder - 1) % 26));
+                try writer.print("{c}", .{label});
+            } else {
+                try writer.writeAll(" ");
+            }
+        }
+
+        // Bridge partners (BP1, BP2)
         for (res.beta_partner) |bp| {
             if (bp.residue_index) |idx| {
-                try writer.print("{d:>4}", .{idx + 1});
+                try writer.print("{d:>4}", .{(idx + 1) % 10000});
             } else {
                 try writer.writeAll("   0");
             }
         }
 
-        const sheet_c: u8 = if (res.sheet > 0 and res.sheet <= 26) @as(u8, 'A') + @as(u8, @intCast(res.sheet - 1)) else ' ';
+        // Sheet label
+        const sheet_c: u8 = if (res.sheet > 0 and res.sheet <= 26)
+            @as(u8, 'A') + @as(u8, @intCast((res.sheet - 1) % 26))
+        else
+            ' ';
         try writer.print("{c}", .{sheet_c});
-        try writer.print("{d:>4}", .{@as(i32, @intFromFloat(@round(res.accessibility)))});
 
-        try writeHBondLegacy(writer, res, 0, i);
-        try writeHBondLegacy(writer, res, 1, i);
-        try writeAcceptorLegacy(writer, res, 0, i);
-        try writeAcceptorLegacy(writer, res, 1, i);
+        // Accessibility (rounded to integer, no sign)
+        const acc_int: u32 = @intFromFloat(@floor(res.accessibility + 0.5));
+        try writer.print("{:>4}", .{acc_int});
 
+        // H-bonds in C++ order: NHO[0] (acceptor), ONH[0] (donor), NHO[1] (acceptor), ONH[1] (donor)
+        // Each preceded by a space, then 11-char right-aligned string
+        try writer.writeByte(' ');
+        try writeHBondAcceptor(writer, res, 0, i);
+        try writeHBondDonor(writer, res, 0, i);
+        try writeHBondAcceptor(writer, res, 1, i);
+        try writeHBondDonor(writer, res, 1, i);
+
+        // Angles: TCO (3 decimals), kappa/alpha/phi/psi (1 decimal)
         try writeAngleLegacy(writer, res.tco, 3);
         try writeAngleLegacy(writer, res.kappa, 1);
         try writeAngleLegacy(writer, res.alpha, 1);
         try writeAngleLegacy(writer, res.phi, 1);
         try writeAngleLegacy(writer, res.psi, 1);
 
-        try writer.print(" {d:>7.1} {d:>7.1} {d:>7.1}", .{ res.ca.x, res.ca.y, res.ca.z });
+        // CA coordinates
+        try writer.print(" {:>6.1} {:>6.1} {:>6.1}", .{ res.ca.x, res.ca.y, res.ca.z });
         try writer.writeAll("\n");
     }
 }
 
-fn writeHBondLegacy(writer: anytype, res: Residue, slot: usize, self_idx: usize) !void {
-    const hb = res.hbond_donor[slot];
-    if (hb.residue_index) |idx| {
-        const offset: i32 = @as(i32, @intCast(idx)) - @as(i32, @intCast(self_idx));
-        try writer.print("{d:>6},{d:>5.1}", .{ offset, hb.energy });
-    } else {
-        try writer.writeAll("     0,  0.0");
-    }
-}
-
-fn writeAcceptorLegacy(writer: anytype, res: Residue, slot: usize, self_idx: usize) !void {
+/// Write N-H-->O bond (where this residue's NH donates to) in legacy format.
+/// C++ format: {:>11s} containing "{:d},{:3.1f}" e.g. "    -4,-2.0"
+fn writeHBondAcceptor(writer: anytype, res: Residue, slot: usize, self_idx: usize) !void {
     const hb = res.hbond_acceptor[slot];
     if (hb.residue_index) |idx| {
         const offset: i32 = @as(i32, @intCast(idx)) - @as(i32, @intCast(self_idx));
-        try writer.print("{d:>6},{d:>5.1}", .{ offset, hb.energy });
+        // Format "{offset},{energy:.1}" then right-pad to 11 chars
+        var buf: [16]u8 = undefined;
+        const len = (std.fmt.bufPrint(&buf, "{d},{d:.1}", .{ offset, hb.energy }) catch unreachable).len;
+        // Right-align in 11 chars
+        const padding = 11 -| len;
+        for (0..padding) |_| try writer.writeByte(' ');
+        try writer.writeAll(buf[0..len]);
     } else {
-        try writer.writeAll("     0,  0.0");
+        try writer.writeAll("     0, 0.0");
+    }
+}
+
+/// Write O-->H-N bond (where this residue's CO accepts from) in legacy format.
+fn writeHBondDonor(writer: anytype, res: Residue, slot: usize, self_idx: usize) !void {
+    const hb = res.hbond_donor[slot];
+    if (hb.residue_index) |idx| {
+        const offset: i32 = @as(i32, @intCast(idx)) - @as(i32, @intCast(self_idx));
+        var buf: [16]u8 = undefined;
+        const len = (std.fmt.bufPrint(&buf, "{d},{d:.1}", .{ offset, hb.energy }) catch unreachable).len;
+        const padding = 11 -| len;
+        for (0..padding) |_| try writer.writeByte(' ');
+        try writer.writeAll(buf[0..len]);
+    } else {
+        try writer.writeAll("     0, 0.0");
     }
 }
 
 fn writeAngleLegacy(writer: anytype, value: ?f32, precision: usize) !void {
     if (value) |v| {
         switch (precision) {
-            3 => try writer.print(" {d:>7.3}", .{v}),
-            else => try writer.print(" {d:>7.1}", .{v}),
+            3 => try writer.print("  {:>6.3}", .{v}),
+            else => try writer.print("{:>6.1}", .{v}),
         }
     } else {
-        try writer.writeAll("  360.0");
+        // C++ uses 0.0 for undefined TCO (precision=3), 360.0 for other angles
+        if (precision == 3) {
+            try writer.writeAll("   0.000");
+        } else {
+            try writer.writeAll(" 360.0");
+        }
     }
 }
 
