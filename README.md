@@ -75,6 +75,9 @@ Process all structure files in a directory:
 # Process only mmCIF files
 ./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --input-format cif
 
+# Recursively process subdirectories
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --recursive
+
 # Use file-level parallelism (default, best for many small files)
 ./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --parallelism file
 
@@ -91,6 +94,7 @@ Batch-specific options:
 |--------|-------------|
 | `--output-dir DIR` | Output directory (enables batch mode) |
 | `--parallelism MODE` | `file` (parallel files) or `residue` (parallel residues) |
+| `-r, --recursive` | Recursively scan subdirectories |
 | `-q, --quiet` | Suppress progress output |
 
 ## Python Bindings
@@ -156,6 +160,7 @@ Additional parameters for `calculate_batch()`:
 | `input_format` | Filter by format: `'auto'`, `'pdb'`, `'cif'`, `'mmcif'` |
 | `output_dir` | Directory to save output files |
 | `parallelism` | Strategy: `'file'` or `'residue'` |
+| `recursive` | Recursively scan subdirectories |
 | `quiet` | Suppress progress output |
 
 ## Performance
