@@ -297,12 +297,13 @@ fn processOneFileImpl(
             .legacy => ".dssp",
         };
 
-        // Find base filename (remove extension)
-        var base_end: usize = filename.len;
-        for (filename, 0..) |c, i| {
+        // Strip .gz extension first if present, then find base filename
+        const filename_without_gz = gzip.stripGzExtension(filename);
+        var base_end: usize = filename_without_gz.len;
+        for (filename_without_gz, 0..) |c, i| {
             if (c == '.') base_end = i;
         }
-        const base_name = filename[0..base_end];
+        const base_name = filename_without_gz[0..base_end];
 
         const output_filename = try std.fmt.allocPrint(arena, "{s}{s}", .{ base_name, output_ext });
         const output_path = try std.fs.path.join(arena, &.{ out_dir, output_filename });

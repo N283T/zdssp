@@ -3,9 +3,6 @@ const flate = std.compress.flate;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-/// Maximum file size for decompression (100 MB uncompressed)
-const MAX_DECOMPRESSED_SIZE: usize = 100 * 1024 * 1024;
-
 /// Gzip magic bytes
 const GZIP_MAGIC: [2]u8 = .{ 0x1f, 0x8b };
 
@@ -14,15 +11,21 @@ pub fn isGzipCompressed(data: []const u8) bool {
     return data.len >= 2 and data[0] == GZIP_MAGIC[0] and data[1] == GZIP_MAGIC[1];
 }
 
-/// Check if file path ends with .gz extension
+/// Check if file path ends with .gz extension (case-insensitive)
 pub fn hasGzipExtension(path: []const u8) bool {
-    return std.mem.endsWith(u8, path, ".gz");
+    if (path.len < 3) return false;
+    const ext = path[path.len - 3 ..];
+    return std.ascii.eqlIgnoreCase(ext, ".gz");
 }
 
-/// Decompress gzip data
+/// Decompress gzip data with a specified size limit.
 /// Returns the decompressed data allocated with the given allocator.
 /// Caller owns the returned memory.
-pub fn decompress(allocator: Allocator, compressed: []const u8) ![]u8 {
+///
+/// Errors:
+/// - error.OutOfMemory: Allocation failed
+/// - Decompression errors from flate.Decompress (e.g., corrupted data)
+pub fn decompress(allocator: Allocator, compressed: []const u8, max_decompressed_size: usize) ![]u8 {
     // Create a fixed buffer stream from compressed data
     var fbs = std.io.fixedBufferStream(compressed);
     const generic_reader = fbs.reader();
@@ -39,7 +42,7 @@ pub fn decompress(allocator: Allocator, compressed: []const u8) ![]u8 {
     // Read all decompressed data
     const decompressed = try decompressor.reader.allocRemaining(
         allocator,
-        Io.Limit.limited(MAX_DECOMPRESSED_SIZE),
+        Io.Limit.limited(max_decompressed_size),
     );
 
     return decompressed;
@@ -55,8 +58,8 @@ pub fn readFileMaybeCompressed(allocator: Allocator, path: []const u8, max_size:
 
     // Check if gzip compressed
     if (isGzipCompressed(raw_data)) {
-        // Decompress
-        const decompressed = try decompress(allocator, raw_data);
+        // Decompress with the same size limit
+        const decompressed = try decompress(allocator, raw_data, max_size);
         allocator.free(raw_data);
         return decompressed;
     }
@@ -92,10 +95,13 @@ test "hasGzipExtension" {
     try testing.expect(hasGzipExtension("file.pdb.gz"));
     try testing.expect(hasGzipExtension("file.cif.gz"));
     try testing.expect(hasGzipExtension(".gz"));
+    try testing.expect(hasGzipExtension("file.pdb.GZ")); // Case-insensitive
+    try testing.expect(hasGzipExtension("file.cif.Gz")); // Mixed case
 
     try testing.expect(!hasGzipExtension("file.pdb"));
     try testing.expect(!hasGzipExtension("file.gz.bak"));
     try testing.expect(!hasGzipExtension(""));
+    try testing.expect(!hasGzipExtension("gz")); // Too short
 }
 
 test "stripGzExtension" {
