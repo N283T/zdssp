@@ -87,7 +87,7 @@ Batch-specific options:
 |--------|-------------|
 | `--output-dir DIR` | Output directory (enables batch mode) |
 | `--parallelism MODE` | `file` (parallel files) or `residue` (parallel residues) |
-| `--quiet` | Suppress progress output |
+| `-q, --quiet` | Suppress progress output |
 
 ## Python Bindings
 
@@ -144,6 +144,15 @@ All functions accept these optional parameters:
 | `pp_stretch` | PP-II helix stretch length (2 or 3) |
 | `n_threads` | Number of threads (0=auto, 1=single) |
 | `executable` | Path to dssp_zig binary |
+
+Additional parameters for `calculate_batch()`:
+
+| Parameter | Description |
+|-----------|-------------|
+| `input_format` | Filter by format: `'auto'`, `'pdb'`, `'cif'`, `'mmcif'` |
+| `output_dir` | Directory to save output files |
+| `parallelism` | Strategy: `'file'` or `'residue'` |
+| `quiet` | Suppress progress output |
 
 ## Performance
 
