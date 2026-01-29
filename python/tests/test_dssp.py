@@ -1,5 +1,6 @@
 """Tests for dssp-zig Python bindings."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -145,7 +146,7 @@ class TestDsspResult:
 
 
 @pytest.mark.skipif(
-    not (TEST_DATA_DIR / "1crn.cif").exists(),
+    not (TEST_DATA_DIR / "1CRN.cif").exists(),
     reason="Test data not available",
 )
 class TestCalculateFromFile:
@@ -153,7 +154,7 @@ class TestCalculateFromFile:
 
     def test_1crn_cif(self) -> None:
         """Test with crambin (1CRN) mmCIF file."""
-        result = calculate_from_file(TEST_DATA_DIR / "1crn.cif")
+        result = calculate_from_file(TEST_DATA_DIR / "1CRN.cif")
 
         # Crambin has 46 residues
         assert result.statistics.total_residues == 46
@@ -169,7 +170,7 @@ class TestCalculateFromFile:
     def test_1crn_with_options(self) -> None:
         """Test with various options."""
         result = calculate_from_file(
-            TEST_DATA_DIR / "1crn.cif",
+            TEST_DATA_DIR / "1CRN.cif",
             model=1,
             n_threads=1,
         )
@@ -178,7 +179,7 @@ class TestCalculateFromFile:
     def test_no_accessibility(self) -> None:
         """Test with accessibility disabled."""
         result = calculate_from_file(
-            TEST_DATA_DIR / "1crn.cif",
+            TEST_DATA_DIR / "1CRN.cif",
             no_accessibility=True,
         )
         # All accessibility values should be 0
@@ -186,7 +187,7 @@ class TestCalculateFromFile:
 
 
 @pytest.mark.skipif(
-    not (TEST_DATA_DIR / "1crn.cif").exists(),
+    not (TEST_DATA_DIR / "1CRN.cif").exists(),
     reason="Test data not available",
 )
 class TestCalculate:
@@ -194,7 +195,7 @@ class TestCalculate:
 
     def test_from_string(self) -> None:
         """Test with structure data as string."""
-        with open(TEST_DATA_DIR / "1crn.cif") as f:
+        with open(TEST_DATA_DIR / "1CRN.cif") as f:
             data = f.read()
 
         result = calculate(data, format="cif")
@@ -202,7 +203,7 @@ class TestCalculate:
 
     def test_from_bytes(self) -> None:
         """Test with structure data as bytes."""
-        with open(TEST_DATA_DIR / "1crn.cif", "rb") as f:
+        with open(TEST_DATA_DIR / "1CRN.cif", "rb") as f:
             data = f.read()
 
         result = calculate(data, format="mmcif")
@@ -210,7 +211,7 @@ class TestCalculate:
 
     def test_from_file_object(self) -> None:
         """Test with file-like object."""
-        with open(TEST_DATA_DIR / "1crn.cif", "rb") as f:
+        with open(TEST_DATA_DIR / "1CRN.cif", "rb") as f:
             result = calculate(f, format="cif")
         assert result.statistics.total_residues == 46
 
@@ -228,7 +229,7 @@ class TestExecutableNotFound:
         # When explicit path is given, subprocess raises FileNotFoundError directly
         with pytest.raises(FileNotFoundError):
             calculate_from_file(
-                TEST_DATA_DIR / "1crn.cif",
+                TEST_DATA_DIR / "1CRN.cif",
                 executable="/nonexistent/path/dssp_zig",
             )
 
@@ -341,8 +342,6 @@ class TestCalculateBatch:
         output_dir = tmp_path / "output"
 
         # Copy test file to different locations
-        import shutil
-
         src_file = TEST_DATA_DIR / "1CRN.cif"
         if not src_file.exists():
             pytest.skip("Test data not available")
