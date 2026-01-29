@@ -8,6 +8,8 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 - **Surface accessibility calculation**: Fibonacci sphere method with 200 test points
 - **Multiple input formats**: mmCIF, PDB, JSON
 - **Output formats**: JSON, legacy DSSP format
+- **Batch processing**: Process entire directories with file-level or residue-level parallelism
+- **Python bindings**: Use dssp-zig from Python with a simple API
 - **Multi-threaded**: Configurable thread count for accessibility calculation
 - **Performance**: 2-3x faster than C++ DSSP on DSSP-only calculation
 
@@ -57,6 +59,100 @@ zig build -Doptimize=ReleaseFast
 | `--n-threads N` | Number of threads (default: auto-detect) |
 | `--timing` | Show timing breakdown |
 | `-h, --help` | Show help |
+
+### Batch Processing
+
+Process all structure files in a directory:
+
+```bash
+# Process all files in a directory
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/
+
+# Process only mmCIF files
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --input-format cif
+
+# Use file-level parallelism (default, best for many small files)
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --parallelism file
+
+# Use residue-level parallelism (best for few large files)
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --parallelism residue
+
+# Quiet mode (suppress progress output)
+./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --quiet
+```
+
+Batch-specific options:
+
+| Option | Description |
+|--------|-------------|
+| `--output-dir DIR` | Output directory (enables batch mode) |
+| `--parallelism MODE` | `file` (parallel files) or `residue` (parallel residues) |
+| `-q, --quiet` | Suppress progress output |
+
+## Python Bindings
+
+Install the Python package:
+
+```bash
+cd python
+pip install -e .
+```
+
+### Single File
+
+```python
+from dssp_zig import calculate_from_file, calculate
+
+# From file path
+result = calculate_from_file("structure.cif")
+print(result.get_sequence())           # One-letter sequence
+print(result.get_secondary_structure()) # H, E, T, S, G, I, B, or space
+
+# From string/bytes
+with open("structure.pdb") as f:
+    result = calculate(f.read(), format="pdb")
+
+# Access residue details
+for residue in result.residues:
+    print(f"{residue.chain_id}:{residue.seq_id} {residue.secondary_structure}")
+```
+
+### Batch Processing
+
+```python
+from dssp_zig import calculate_batch
+
+# Process directory
+result = calculate_batch("input_dir/", input_format="cif")
+
+print(f"Processed {result.successful}/{result.total_files} files")
+print(f"Throughput: {result.throughput:.1f} files/sec")
+
+# Access individual results
+for filename, dssp_result in result.results.items():
+    print(f"{filename}: {len(dssp_result.residues)} residues")
+```
+
+### Options
+
+All functions accept these optional parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `model` | Model number to process (default: 1) |
+| `no_accessibility` | Skip accessibility calculation |
+| `pp_stretch` | PP-II helix stretch length (2 or 3) |
+| `n_threads` | Number of threads (0=auto, 1=single) |
+| `executable` | Path to dssp_zig binary |
+
+Additional parameters for `calculate_batch()`:
+
+| Parameter | Description |
+|-----------|-------------|
+| `input_format` | Filter by format: `'auto'`, `'pdb'`, `'cif'`, `'mmcif'` |
+| `output_dir` | Directory to save output files |
+| `parallelism` | Strategy: `'file'` or `'residue'` |
+| `quiet` | Suppress progress output |
 
 ## Performance
 
