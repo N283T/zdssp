@@ -176,6 +176,9 @@ fn matchesFormat(name: []const u8, format: InputFormat) bool {
     };
 }
 
+/// Maximum recursion depth to prevent stack overflow
+const MAX_RECURSION_DEPTH: usize = 100;
+
 /// Scan a single directory level and add matching files to the list
 fn scanDirectoryLevel(
     allocator: Allocator,
@@ -184,7 +187,11 @@ fn scanDirectoryLevel(
     format: InputFormat,
     recursive: bool,
     files: *std.ArrayListUnmanaged([]const u8),
+    depth: usize,
 ) !void {
+    // Prevent stack overflow from deeply nested directories
+    if (depth > MAX_RECURSION_DEPTH) return;
+
     var dir = if (relative_prefix.len == 0)
         base_dir
     else
@@ -197,7 +204,10 @@ fn scanDirectoryLevel(
         // Skip filenames with path separators (defense in depth)
         if (std.mem.indexOfAny(u8, name, "/\\") != null) continue;
 
-        // Handle directories recursively
+        // Skip hidden files and directories (starting with '.')
+        if (name.len > 0 and name[0] == '.') continue;
+
+        // Handle directories recursively (note: directory symlinks are NOT followed to prevent cycles)
         if (entry.kind == .directory) {
             if (recursive) {
                 // Build relative path for subdirectory
@@ -207,7 +217,7 @@ fn scanDirectoryLevel(
                     try std.fs.path.join(allocator, &.{ relative_prefix, name });
                 defer allocator.free(subdir_path);
 
-                try scanDirectoryLevel(allocator, base_dir, subdir_path, format, recursive, files);
+                try scanDirectoryLevel(allocator, base_dir, subdir_path, format, recursive, files, depth + 1);
             }
             continue;
         }
@@ -241,7 +251,7 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
     };
     defer dir.close();
 
-    try scanDirectoryLevel(allocator, dir, "", format, recursive, &files);
+    try scanDirectoryLevel(allocator, dir, "", format, recursive, &files, 0);
 
     // Sort for deterministic ordering
     std.mem.sort([]const u8, files.items, {}, struct {

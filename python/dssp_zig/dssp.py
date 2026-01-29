@@ -247,16 +247,18 @@ def calculate_batch(
     if output_path.exists():
         # Use recursive glob to handle nested directories from recursive mode
         for json_file in sorted(output_path.glob("**/*.dssp.json")):
-            # Extract original filename from output filename
-            orig_base = json_file.stem.replace(".dssp", "")
+            # Preserve relative path for uniqueness (handles recursive mode subdirs)
+            relative_path = json_file.relative_to(output_path)
+            # Remove .dssp.json extension to get original base name
+            orig_key = str(relative_path).replace(".dssp.json", "")
             try:
                 with open(json_file) as f:
                     data = json.load(f)
                 dssp_result = DsspResult.from_dict(data)
-                results[orig_base] = dssp_result
+                results[orig_key] = dssp_result
                 file_results.append(
                     FileResult(
-                        filename=orig_base,
+                        filename=orig_key,
                         n_residues=dssp_result.statistics.total_residues,
                         dssp_time_ms=0.0,  # Not tracked per-file in Python wrapper
                         status="ok",
@@ -265,7 +267,7 @@ def calculate_batch(
             except (json.JSONDecodeError, KeyError) as e:
                 file_results.append(
                     FileResult(
-                        filename=orig_base,
+                        filename=orig_key,
                         n_residues=0,
                         dssp_time_ms=0.0,
                         status="err",
