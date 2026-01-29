@@ -1,0 +1,300 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const types = @import("types.zig");
+const residue_mod = @import("residue.zig");
+const json_parser = @import("json_parser.zig");
+const hbond_mod = @import("hbond.zig");
+const beta_sheet = @import("beta_sheet.zig");
+const helix = @import("helix.zig");
+const accessibility_mod = @import("accessibility.zig");
+
+const Residue = residue_mod.Residue;
+const StructureType = types.StructureType;
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+pub const DsspConfig = struct {
+    /// PP-II helix minimum stretch length (2 or 3)
+    pp_stretch: u32 = 2,
+    /// Prefer pi helices over alpha helices
+    prefer_pi_helices: bool = false,
+    /// Calculate surface accessibility
+    calculate_accessibility: bool = true,
+};
+
+// ---------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------
+
+pub const Statistics = struct {
+    total_residues: u32 = 0,
+    complete_residues: u32 = 0,
+    chain_breaks: u32 = 0,
+
+    // Per-structure-type counts
+    structure_counts: [9]u32 = .{0} ** 9,
+
+    // H-bond statistics
+    hbond_count: u32 = 0,
+    ss_bond_count: u32 = 0,
+
+    pub fn getCount(self: *const Statistics, st: StructureType) u32 {
+        return self.structure_counts[structureIndex(st)];
+    }
+
+    fn structureIndex(st: StructureType) usize {
+        return switch (st) {
+            .loop => 0,
+            .alpha_helix => 1,
+            .beta_bridge => 2,
+            .strand => 3,
+            .helix_3 => 4,
+            .helix_5 => 5,
+            .helix_pp2 => 6,
+            .turn => 7,
+            .bend => 8,
+        };
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Result
+// ---------------------------------------------------------------------------
+
+pub const DsspResult = struct {
+    residues: []Residue,
+    ss_bonds: []json_parser.SSBond,
+    statistics: Statistics,
+    side_chain_storage: []residue_mod.SideChainAtom,
+    near_pairs: [][2]u32,
+    allocator: Allocator,
+
+    pub fn deinit(self: *DsspResult) void {
+        self.allocator.free(self.residues);
+        self.allocator.free(self.ss_bonds);
+        self.allocator.free(self.side_chain_storage);
+        self.allocator.free(self.near_pairs);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Main calculation (dssp.cpp:1416-1692)
+// ---------------------------------------------------------------------------
+
+pub const CalculateError = json_parser.ParseError || error{OutOfMemory};
+
+/// Run the full DSSP algorithm on JSON input.
+///
+/// Orchestration order:
+///  1. Parse JSON input
+///  2. Detect chain breaks
+///  3. Assign hydrogens
+///  4. Calculate backbone geometry (phi, psi, omega, kappa, alpha, TCO)
+///  5. Find near pairs (CA-CA < 9 Å)
+///  6. Calculate H-bond energies
+///  7. Calculate beta sheets (bridges → ladders → sheets)
+///  8. Calculate alpha/3-10/pi helices
+///  9. Calculate PP-II helices
+/// 10. (Optional) Calculate surface accessibility
+/// 11. Collect statistics
+pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig) CalculateError!DsspResult {
+    // Step 1: Parse JSON input
+    const parse_result = try json_parser.parseJsonInput(allocator, json_data);
+
+    const residues = parse_result.residues;
+    const ss_bonds = parse_result.ss_bonds;
+    const side_chain_storage = parse_result.side_chain_storage;
+
+    // Step 2: Detect chain breaks
+    residue_mod.detectChainBreaks(residues);
+
+    // Step 3: Number residues sequentially
+    for (residues, 0..) |*res, i| {
+        res.number = @intCast(i);
+    }
+
+    // Step 4: Assign hydrogens
+    residue_mod.assignHydrogen(residues);
+
+    // Step 5: Calculate backbone geometry
+    residue_mod.calculateGeometry(residues);
+
+    // Step 6: Mark SS bonds
+    for (ss_bonds) |bond| {
+        const idx1 = findResidue(residues, bond.chain1[0..bond.chain1_len], bond.seq1);
+        const idx2 = findResidue(residues, bond.chain2[0..bond.chain2_len], bond.seq2);
+        if (idx1 != null and idx2 != null) {
+            residues[idx1.?].ss_bridge_nr += 1;
+            residues[idx2.?].ss_bridge_nr += 1;
+        }
+    }
+
+    // Step 7: Find near pairs (spatial hash grid for O(N + pairs) instead of O(N²))
+    const near_pairs = hbond_mod.findNearPairsOptimized(residues, allocator) catch return CalculateError.OutOfMemory;
+
+    // Step 8: Calculate H-bond energies
+    hbond_mod.calculateHBondEnergies(residues, near_pairs);
+
+    // Step 9: Calculate beta sheets
+    beta_sheet.calculateBetaSheets(residues, near_pairs, allocator) catch return CalculateError.OutOfMemory;
+
+    // Step 10: Calculate helices
+    helix.calculateAlphaHelices(residues, config.prefer_pi_helices);
+
+    // Step 11: Calculate PP-II helices
+    helix.calculatePPHelices(residues, config.pp_stretch);
+
+    // Step 12: Calculate surface accessibility (spatial hash grid optimized)
+    if (config.calculate_accessibility) {
+        accessibility_mod.calculateAccessibilitiesOptimized(residues, allocator) catch return CalculateError.OutOfMemory;
+    }
+
+    // Step 13: Collect statistics
+    const stats = collectStatistics(residues, ss_bonds, near_pairs);
+
+    return DsspResult{
+        .residues = residues,
+        .ss_bonds = ss_bonds,
+        .statistics = stats,
+        .side_chain_storage = side_chain_storage,
+        .near_pairs = near_pairs,
+        .allocator = allocator,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn findResidue(residues: []const Residue, chain_id: []const u8, seq_id: i32) ?usize {
+    for (residues, 0..) |res, i| {
+        if (std.mem.eql(u8, res.getChainId(), chain_id) and res.seq_id == seq_id) {
+            return i;
+        }
+    }
+    return null;
+}
+
+fn collectStatistics(residues: []const Residue, ss_bonds: []const json_parser.SSBond, pairs: [][2]u32) Statistics {
+    var stats = Statistics{};
+    stats.total_residues = @intCast(residues.len);
+    stats.ss_bond_count = @intCast(ss_bonds.len);
+
+    for (residues) |res| {
+        if (res.complete) stats.complete_residues += 1;
+        if (res.chain_break != .none) stats.chain_breaks += 1;
+        stats.structure_counts[Statistics.structureIndex(res.secondary_structure)] += 1;
+    }
+
+    // Count H-bonds
+    for (residues) |res| {
+        for (res.hbond_acceptor) |hb| {
+            if (hb.residue_index != null and hb.energy < types.kMaxHBondEnergy) {
+                stats.hbond_count += 1;
+            }
+        }
+    }
+
+    _ = pairs;
+
+    return stats;
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+test "calculate - minimal input" {
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 2,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [3.5, 0.0, 0.0],
+        \\        "CA": [5.0, 0.0, 0.0],
+        \\        "C": [6.0, 0.0, 0.0],
+        \\        "O": [6.0, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 3,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [7.0, 0.0, 0.0],
+        \\        "CA": [8.5, 0.0, 0.0],
+        \\        "C": [9.5, 0.0, 0.0],
+        \\        "O": [9.5, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    try std.testing.expectEqual(@as(u32, 3), result.statistics.total_residues);
+    try std.testing.expectEqual(@as(u32, 3), result.statistics.complete_residues);
+}
+
+test "calculate - chain break detection" {
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "B",
+        \\      "seq_id": 1,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [30.0, 0.0, 0.0],
+        \\        "CA": [31.5, 0.0, 0.0],
+        \\        "C": [32.5, 0.0, 0.0],
+        \\        "O": [32.5, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    try std.testing.expectEqual(@as(u32, 1), result.statistics.chain_breaks);
+}
+
+test "Statistics - structure counting" {
+    var stats = Statistics{};
+    try std.testing.expectEqual(@as(u32, 0), stats.getCount(.alpha_helix));
+    stats.structure_counts[Statistics.structureIndex(.alpha_helix)] = 5;
+    try std.testing.expectEqual(@as(u32, 5), stats.getCount(.alpha_helix));
+}

@@ -1,0 +1,426 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const types = @import("types.zig");
+const residue_mod = @import("residue.zig");
+const hbond_mod = @import("hbond.zig");
+
+const Residue = residue_mod.Residue;
+const BridgeType = types.BridgeType;
+const BridgePartner = types.BridgePartner;
+const StructureType = types.StructureType;
+
+// ---------------------------------------------------------------------------
+// Bridge detection (dssp.cpp:836-858)
+// ---------------------------------------------------------------------------
+
+/// Test for a beta bridge between residues at indices i and j.
+///
+/// Parallel bridge:
+///   Pattern I: bond(i+1, j) AND bond(j, i-1)
+///   Pattern II: bond(j+1, i) AND bond(i, j-1)
+///
+/// Antiparallel bridge:
+///   Pattern III: bond(i+1, j-1) AND bond(j+1, i-1)
+///   Pattern IV:  bond(j, i) AND bond(i, j)
+pub fn testBridge(residues: []const Residue, i: u32, j: u32) BridgeType {
+    const n: u32 = @intCast(residues.len);
+    if (i == 0 or j == 0 or i + 1 >= n or j + 1 >= n) return .none;
+
+    // Check chain continuity around both residues
+    if (!residue_mod.noChainBreak(residues, i - 1, i + 1)) return .none;
+    if (!residue_mod.noChainBreak(residues, j - 1, j + 1)) return .none;
+
+    // Parallel patterns
+    if ((hbond_mod.testBond(residues, i + 1, j) and hbond_mod.testBond(residues, j, i - 1)) or
+        (hbond_mod.testBond(residues, j + 1, i) and hbond_mod.testBond(residues, i, j - 1)))
+    {
+        return .parallel;
+    }
+
+    // Antiparallel patterns
+    if ((hbond_mod.testBond(residues, i + 1, j - 1) and hbond_mod.testBond(residues, j + 1, i - 1)) or
+        (hbond_mod.testBond(residues, j, i) and hbond_mod.testBond(residues, i, j)))
+    {
+        return .anti_parallel;
+    }
+
+    return .none;
+}
+
+// ---------------------------------------------------------------------------
+// Internal bridge/ladder data structure
+// ---------------------------------------------------------------------------
+
+const Bridge = struct {
+    bridge_type: BridgeType,
+    sheet: u32 = 0,
+    ladder: u32 = 0,
+    // Residue indices on the i-side and j-side of the bridge
+    i_indices: std.ArrayListAligned(u32, null) = .empty,
+    j_indices: std.ArrayListAligned(u32, null) = .empty,
+
+    fn deinit(self: *Bridge, allocator: Allocator) void {
+        self.i_indices.deinit(allocator);
+        self.j_indices.deinit(allocator);
+    }
+
+    fn iBegin(self: *const Bridge) u32 {
+        return if (self.i_indices.items.len > 0) self.i_indices.items[0] else 0;
+    }
+
+    fn iEnd(self: *const Bridge) u32 {
+        return if (self.i_indices.items.len > 0) self.i_indices.items[self.i_indices.items.len - 1] else 0;
+    }
+
+    fn jBegin(self: *const Bridge) u32 {
+        return if (self.j_indices.items.len > 0) self.j_indices.items[0] else 0;
+    }
+
+    fn jEnd(self: *const Bridge) u32 {
+        return if (self.j_indices.items.len > 0) self.j_indices.items[self.j_indices.items.len - 1] else 0;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Sheet calculation (dssp.cpp:836-1129)
+// ---------------------------------------------------------------------------
+
+/// Calculate beta sheets from H-bond data.
+///
+/// Steps:
+/// 1. Find all bridges (pairs of residues with H-bond patterns)
+/// 2. Extend bridges into ladders (consecutive bridges)
+/// 3. Merge ladders with bulges
+/// 4. Group ladders into sheets (via shared residues)
+/// 5. Assign B (isolated bridge) and E (strand) to residues
+pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allocator) !void {
+    // Step 1: Find all bridges
+    var bridges: std.ArrayListAligned(Bridge, null) = .empty;
+    defer {
+        for (bridges.items) |*b| b.deinit(allocator);
+        bridges.deinit(allocator);
+    }
+
+    for (pairs) |pair| {
+        const i = pair[0];
+        const j = pair[1];
+
+        const bt = testBridge(residues, i, j);
+        if (bt == .none) continue;
+
+        // Try to extend an existing bridge/ladder
+        var extended = false;
+        for (bridges.items) |*bridge| {
+            if (bridge.bridge_type != bt) continue;
+
+            const bi_end = bridge.iEnd();
+            const bj_end = bridge.jEnd();
+
+            if (bt == .parallel) {
+                // Extend parallel ladder: consecutive on both sides
+                if (i == bi_end + 1 and j == bj_end + 1) {
+                    try bridge.i_indices.append(allocator, i);
+                    try bridge.j_indices.append(allocator, j);
+                    extended = true;
+                    break;
+                }
+            } else {
+                // Extend antiparallel ladder: i goes up, j goes down
+                if (i == bi_end + 1 and j + 1 == bridge.jBegin()) {
+                    try bridge.i_indices.append(allocator, i);
+                    // Insert at front for antiparallel
+                    try bridge.j_indices.insert(allocator, 0, j);
+                    extended = true;
+                    break;
+                }
+            }
+        }
+
+        if (!extended) {
+            // Create new bridge
+            var new_bridge = Bridge{ .bridge_type = bt };
+            try new_bridge.i_indices.append(allocator, i);
+            try new_bridge.j_indices.append(allocator, j);
+            try bridges.append(allocator, new_bridge);
+        }
+    }
+
+    // Step 2: Merge bridges with bulges (dssp.cpp:933-975)
+    var bi: usize = 0;
+    while (bi < bridges.items.len) : (bi += 1) {
+        var bj: usize = bi + 1;
+        while (bj < bridges.items.len) {
+            if (bridges.items[bi].bridge_type != bridges.items[bj].bridge_type) {
+                bj += 1;
+                continue;
+            }
+
+            const ibi = bridges.items[bi].iBegin();
+            const iei = bridges.items[bi].iEnd();
+            const ibj = bridges.items[bj].iBegin();
+            const iej = bridges.items[bj].iEnd();
+
+            // Skip if too far apart
+            if (ibj > iei and ibj - iei >= 6) {
+                bj += 1;
+                continue;
+            }
+
+            // Skip if overlapping on i-side
+            if (iei >= ibj and ibi <= iej) {
+                bj += 1;
+                continue;
+            }
+
+            const jbi = bridges.items[bi].jBegin();
+            const jei = bridges.items[bi].jEnd();
+            const jbj = bridges.items[bj].jBegin();
+            const jej = bridges.items[bj].jEnd();
+
+            var is_bulge = false;
+            if (bridges.items[bi].bridge_type == .parallel) {
+                is_bulge = (jbj > jei and jbj - jei < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbj > jei and jbj - jei < 3);
+            } else {
+                is_bulge = (jbi > jej and jbi - jej < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbi > jej and jbi - jej < 3);
+            }
+
+            if (is_bulge) {
+                // Merge bridge bj into bi
+                for (bridges.items[bj].i_indices.items) |idx| {
+                    try bridges.items[bi].i_indices.append(allocator, idx);
+                }
+
+                if (bridges.items[bi].bridge_type == .parallel) {
+                    for (bridges.items[bj].j_indices.items) |idx| {
+                        try bridges.items[bi].j_indices.append(allocator, idx);
+                    }
+                } else {
+                    // Antiparallel: insert at beginning
+                    var insert_pos: usize = 0;
+                    for (bridges.items[bj].j_indices.items) |idx| {
+                        try bridges.items[bi].j_indices.insert(allocator, insert_pos, idx);
+                        insert_pos += 1;
+                    }
+                }
+
+                bridges.items[bj].deinit(allocator);
+                _ = bridges.orderedRemove(bj);
+                // Don't increment bj
+            } else {
+                bj += 1;
+            }
+        }
+    }
+
+    // Step 3: Group ladders into sheets (dssp.cpp:977-1039)
+    var ladder_id: u32 = 0;
+    var sheet_id: u32 = 1;
+
+    // Mark which bridges have been assigned to a sheet
+    const assigned = try allocator.alloc(bool, bridges.items.len);
+    defer allocator.free(assigned);
+    @memset(assigned, false);
+
+    for (0..bridges.items.len) |start| {
+        if (assigned[start]) continue;
+
+        // BFS/flood-fill to find all connected ladders
+        var queue: std.ArrayListAligned(usize, null) = .empty;
+        defer queue.deinit(allocator);
+        try queue.append(allocator, start);
+        assigned[start] = true;
+
+        var qi: usize = 0;
+        while (qi < queue.items.len) : (qi += 1) {
+            const a = queue.items[qi];
+            for (0..bridges.items.len) |b_idx| {
+                if (assigned[b_idx]) continue;
+                if (bridgesLinked(&bridges.items[a], &bridges.items[b_idx])) {
+                    assigned[b_idx] = true;
+                    try queue.append(allocator, b_idx);
+                }
+            }
+        }
+
+        // Assign sheet/ladder IDs
+        for (queue.items) |idx| {
+            bridges.items[idx].sheet = sheet_id;
+            bridges.items[idx].ladder = ladder_id;
+            ladder_id += 1;
+        }
+        sheet_id += 1;
+    }
+
+    // Step 4: Assign secondary structure to residues
+    for (bridges.items) |*bridge| {
+        const is_ladder = bridge.i_indices.items.len > 1;
+
+        for (bridge.i_indices.items) |idx| {
+            residues[idx].sheet = bridge.sheet;
+
+            // Set beta partners
+            if (residues[idx].beta_partner[0].residue_index == null) {
+                residues[idx].beta_partner[0] = .{
+                    .residue_index = if (bridge.j_indices.items.len > 0) bridge.j_indices.items[0] else null,
+                    .ladder = bridge.ladder,
+                    .parallel = bridge.bridge_type == .parallel,
+                };
+            } else {
+                residues[idx].beta_partner[1] = .{
+                    .residue_index = if (bridge.j_indices.items.len > 0) bridge.j_indices.items[0] else null,
+                    .ladder = bridge.ladder,
+                    .parallel = bridge.bridge_type == .parallel,
+                };
+            }
+
+            // E for strand (ladder), B for isolated bridge
+            if (is_ladder) {
+                residues[idx].secondary_structure = .strand;
+            } else if (residues[idx].secondary_structure == .loop) {
+                residues[idx].secondary_structure = .beta_bridge;
+            }
+        }
+
+        for (bridge.j_indices.items) |idx| {
+            residues[idx].sheet = bridge.sheet;
+
+            if (residues[idx].beta_partner[0].residue_index == null) {
+                residues[idx].beta_partner[0] = .{
+                    .residue_index = if (bridge.i_indices.items.len > 0) bridge.i_indices.items[0] else null,
+                    .ladder = bridge.ladder,
+                    .parallel = bridge.bridge_type == .parallel,
+                };
+            } else {
+                residues[idx].beta_partner[1] = .{
+                    .residue_index = if (bridge.i_indices.items.len > 0) bridge.i_indices.items[0] else null,
+                    .ladder = bridge.ladder,
+                    .parallel = bridge.bridge_type == .parallel,
+                };
+            }
+
+            if (is_ladder) {
+                residues[idx].secondary_structure = .strand;
+            } else if (residues[idx].secondary_structure == .loop) {
+                residues[idx].secondary_structure = .beta_bridge;
+            }
+        }
+    }
+
+    // Step 5: Assign strand numbers within each sheet
+    var strand_nr: u32 = 0;
+    var s: u32 = 1;
+    while (s < sheet_id) : (s += 1) {
+        var last_nr: i64 = -2;
+        for (residues) |*res| {
+            if (res.sheet != s) continue;
+            if (@as(i64, @intCast(res.number)) != last_nr + 1) {
+                strand_nr += 1;
+            }
+            res.strand = strand_nr;
+            last_nr = @intCast(res.number);
+        }
+    }
+}
+
+/// Check if two bridges share any residue indices (dssp.cpp:862-868).
+fn bridgesLinked(a: *const Bridge, b: *const Bridge) bool {
+    return slicesShareElement(a.i_indices.items, b.i_indices.items) or
+        slicesShareElement(a.i_indices.items, b.j_indices.items) or
+        slicesShareElement(a.j_indices.items, b.i_indices.items) or
+        slicesShareElement(a.j_indices.items, b.j_indices.items);
+}
+
+fn slicesShareElement(a: []const u32, b: []const u32) bool {
+    for (a) |va| {
+        for (b) |vb| {
+            if (va == vb) return true;
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+test "testBridge - no bridge without H-bonds" {
+    var residues: [5]Residue = undefined;
+    for (&residues, 0..) |*r, idx| {
+        r.* = Residue{
+            .number = @intCast(idx),
+            .complete = true,
+        };
+    }
+    const result = testBridge(&residues, 2, 4);
+    try std.testing.expectEqual(BridgeType.none, result);
+}
+
+test "testBridge - parallel bridge" {
+    var residues: [7]Residue = undefined;
+    for (&residues, 0..) |*r, idx| {
+        r.* = Residue{
+            .number = @intCast(idx),
+            .complete = true,
+        };
+    }
+
+    // Set up H-bonds for parallel pattern I: bond(i+1, j) AND bond(j, i-1)
+    // i=2, j=4 → bond(3, 4) AND bond(4, 1)
+    residues[3].hbond_acceptor[0] = .{ .residue_index = 4, .energy = -2.0 };
+    residues[4].hbond_acceptor[0] = .{ .residue_index = 1, .energy = -2.0 };
+
+    const result = testBridge(&residues, 2, 4);
+    try std.testing.expectEqual(BridgeType.parallel, result);
+}
+
+test "testBridge - antiparallel bridge" {
+    var residues: [5]Residue = undefined;
+    for (&residues, 0..) |*r, idx| {
+        r.* = Residue{
+            .number = @intCast(idx),
+            .complete = true,
+        };
+    }
+
+    // Antiparallel pattern IV: bond(j, i) AND bond(i, j)
+    // i=1, j=3 → bond(3, 1) AND bond(1, 3)
+    residues[3].hbond_acceptor[0] = .{ .residue_index = 1, .energy = -2.0 };
+    residues[1].hbond_acceptor[0] = .{ .residue_index = 3, .energy = -2.0 };
+
+    const result = testBridge(&residues, 1, 3);
+    try std.testing.expectEqual(BridgeType.anti_parallel, result);
+}
+
+test "bridgesLinked - shared index" {
+    const allocator = std.testing.allocator;
+
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 5);
+    try a.j_indices.append(allocator, 10);
+
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 10); // shares with a.j_indices
+    try b.j_indices.append(allocator, 15);
+
+    try std.testing.expect(bridgesLinked(&a, &b));
+}
+
+test "bridgesLinked - no shared index" {
+    const allocator = std.testing.allocator;
+
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 5);
+    try a.j_indices.append(allocator, 10);
+
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 20);
+    try b.j_indices.append(allocator, 25);
+
+    try std.testing.expect(!bridgesLinked(&a, &b));
+}
