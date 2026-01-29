@@ -6,6 +6,7 @@ const json_parser = dssp_zig.json_parser;
 const mmcif_parser = dssp_zig.mmcif_parser;
 const pdb_parser = dssp_zig.pdb_parser;
 const batch = dssp_zig.batch;
+const gzip = dssp_zig.gzip;
 
 /// Maximum file size for reading (100 MB)
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
@@ -134,15 +135,16 @@ pub fn main() !void {
     var timer = std.time.Timer.start() catch null;
     var parse_time_ns: u64 = 0;
 
-    // Read and parse input file
+    // Read input file (handles gzip compression automatically)
+    const input_data = gzip.readFileMaybeCompressed(allocator, input_path, MAX_FILE_SIZE) catch |err| {
+        std.debug.print("Error reading input file: {}\n", .{err});
+        return fatal("Could not read input file");
+    };
+    defer allocator.free(input_data);
+
+    // Parse input file
     const parse_result = switch (input_format) {
         .json => blk: {
-            const input_data = std.fs.cwd().readFileAlloc(allocator, input_path, MAX_FILE_SIZE) catch |err| {
-                std.debug.print("Error reading input file: {}\n", .{err});
-                return fatal("Could not read input file");
-            };
-            defer allocator.free(input_data);
-
             break :blk json_parser.parseJsonInput(allocator, input_data) catch |err| {
                 std.debug.print("Error parsing JSON: {}\n", .{err});
                 return fatal("JSON parsing failed");
@@ -151,7 +153,7 @@ pub fn main() !void {
         .mmcif => blk: {
             var parser = mmcif_parser.MmcifParser.init(allocator);
             parser.model_num = config.model_num;
-            break :blk parser.parseFile(input_path) catch |err| {
+            break :blk parser.parse(input_data) catch |err| {
                 std.debug.print("Error parsing mmCIF: {}\n", .{err});
                 return fatal("mmCIF parsing failed");
             };
@@ -159,7 +161,7 @@ pub fn main() !void {
         .pdb => blk: {
             var parser = pdb_parser.PdbParser.init(allocator);
             parser.model_num = config.model_num;
-            break :blk parser.parseFile(input_path) catch |err| {
+            break :blk parser.parse(input_data) catch |err| {
                 std.debug.print("Error parsing PDB: {}\n", .{err});
                 return fatal("PDB parsing failed");
             };
@@ -231,15 +233,19 @@ pub fn main() !void {
 }
 
 /// Detect input format from file extension
+/// Handles .gz compressed files (e.g., file.pdb.gz is detected as PDB)
 fn detectFormat(path: []const u8) InputFormat {
+    // Strip .gz extension if present
+    const base_path = gzip.stripGzExtension(path);
+
     // Find the last dot in the path
     var dot_pos: ?usize = null;
-    for (path, 0..) |c, i| {
+    for (base_path, 0..) |c, i| {
         if (c == '.') dot_pos = i;
     }
 
     if (dot_pos) |pos| {
-        const ext = path[pos..];
+        const ext = base_path[pos..];
         if (std.mem.eql(u8, ext, ".json")) return .json;
         if (std.mem.eql(u8, ext, ".cif") or std.mem.eql(u8, ext, ".mmcif")) return .mmcif;
         if (std.mem.eql(u8, ext, ".pdb") or std.mem.eql(u8, ext, ".ent")) return .pdb;

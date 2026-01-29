@@ -6,7 +6,7 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 
 - **Secondary structure assignment**: H (alpha helix), B (beta bridge), E (strand), G (3-10 helix), I (pi helix), P (PP-II helix), T (turn), S (bend)
 - **Surface accessibility calculation**: Fibonacci sphere method with 200 test points
-- **Multiple input formats**: mmCIF, PDB, JSON
+- **Multiple input formats**: mmCIF, PDB, JSON (supports gzip compression: `.pdb.gz`, `.cif.gz`)
 - **Output formats**: JSON, legacy DSSP format
 - **Batch processing**: Process entire directories with file-level or residue-level parallelism
 - **Python bindings**: Use dssp-zig from Python with a simple API
@@ -43,6 +43,10 @@ zig build -Doptimize=ReleaseFast
 
 # Skip accessibility calculation (faster)
 ./zig-out/bin/dssp_zig structure.cif --no-accessibility
+
+# Gzip compressed files are automatically decompressed
+./zig-out/bin/dssp_zig structure.cif.gz
+./zig-out/bin/dssp_zig structure.pdb.gz
 ```
 
 ### Options

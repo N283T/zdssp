@@ -14,6 +14,7 @@ pub const json_writer = @import("json_writer.zig");
 pub const neighbor_list = @import("neighbor_list.zig");
 pub const simd = @import("simd.zig");
 pub const batch = @import("batch.zig");
+pub const gzip = @import("gzip.zig");
 
 // Re-export primary types at package level
 pub const Vec3 = types.Vec3;
@@ -43,4 +44,5 @@ test {
     _ = neighbor_list;
     _ = simd;
     _ = batch;
+    _ = gzip;
 }

@@ -4,6 +4,7 @@ const json_writer = @import("json_writer.zig");
 const json_parser = @import("json_parser.zig");
 const mmcif_parser = @import("mmcif_parser.zig");
 const pdb_parser = @import("pdb_parser.zig");
+const gzip = @import("gzip.zig");
 
 const Allocator = std.mem.Allocator;
 const DsspResult = dssp.DsspResult;
@@ -120,15 +121,19 @@ pub const BatchResult = struct {
 };
 
 /// Detect input format from file extension
+/// Handles .gz compressed files (e.g., file.pdb.gz is detected as PDB)
 fn detectFormat(path: []const u8) InputFormat {
+    // Strip .gz extension if present
+    const base_path = gzip.stripGzExtension(path);
+
     // Find the last dot in the path
     var dot_pos: ?usize = null;
-    for (path, 0..) |c, i| {
+    for (base_path, 0..) |c, i| {
         if (c == '.') dot_pos = i;
     }
 
     if (dot_pos) |pos| {
-        const ext = path[pos..];
+        const ext = base_path[pos..];
         if (std.mem.eql(u8, ext, ".json")) return .json;
         if (std.mem.eql(u8, ext, ".cif") or std.mem.eql(u8, ext, ".mmcif")) return .mmcif;
         if (std.mem.eql(u8, ext, ".pdb") or std.mem.eql(u8, ext, ".ent")) return .pdb;
@@ -160,23 +165,34 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
         // Skip filenames with path separators (defense in depth)
         if (std.mem.indexOfAny(u8, name, "/\\") != null) continue;
 
-        // Check extension based on format
+        // Check extension based on format (supports .gz compressed files)
         const should_include = switch (format) {
             .auto => blk: {
-                // Accept all supported formats
+                // Accept all supported formats (including .gz compressed)
                 if (std.mem.endsWith(u8, name, ".cif") or
+                    std.mem.endsWith(u8, name, ".cif.gz") or
                     std.mem.endsWith(u8, name, ".mmcif") or
+                    std.mem.endsWith(u8, name, ".mmcif.gz") or
                     std.mem.endsWith(u8, name, ".pdb") or
+                    std.mem.endsWith(u8, name, ".pdb.gz") or
                     std.mem.endsWith(u8, name, ".ent") or
-                    std.mem.endsWith(u8, name, ".json"))
+                    std.mem.endsWith(u8, name, ".ent.gz") or
+                    std.mem.endsWith(u8, name, ".json") or
+                    std.mem.endsWith(u8, name, ".json.gz"))
                 {
                     break :blk true;
                 }
                 break :blk false;
             },
-            .mmcif => std.mem.endsWith(u8, name, ".cif") or std.mem.endsWith(u8, name, ".mmcif"),
-            .pdb => std.mem.endsWith(u8, name, ".pdb") or std.mem.endsWith(u8, name, ".ent"),
-            .json => std.mem.endsWith(u8, name, ".json"),
+            .mmcif => std.mem.endsWith(u8, name, ".cif") or
+                std.mem.endsWith(u8, name, ".cif.gz") or
+                std.mem.endsWith(u8, name, ".mmcif") or
+                std.mem.endsWith(u8, name, ".mmcif.gz"),
+            .pdb => std.mem.endsWith(u8, name, ".pdb") or
+                std.mem.endsWith(u8, name, ".pdb.gz") or
+                std.mem.endsWith(u8, name, ".ent") or
+                std.mem.endsWith(u8, name, ".ent.gz"),
+            .json => std.mem.endsWith(u8, name, ".json") or std.mem.endsWith(u8, name, ".json.gz"),
         };
 
         if (should_include) {
@@ -236,22 +252,24 @@ fn processOneFileImpl(
     else
         config.input_format;
 
-    // Read and parse input
+    // Read input file (handles gzip compression automatically)
+    const input_data = try gzip.readFileMaybeCompressed(arena, input_path, MAX_FILE_SIZE);
+
+    // Parse input
     const parse_result = switch (format) {
         .auto => unreachable, // Handled above
         .json => blk: {
-            const input_data = try std.fs.cwd().readFileAlloc(arena, input_path, MAX_FILE_SIZE);
             break :blk try json_parser.parseJsonInput(arena, input_data);
         },
         .mmcif => blk: {
             var parser = mmcif_parser.MmcifParser.init(arena);
             parser.model_num = config.model_num;
-            break :blk try parser.parseFile(input_path);
+            break :blk try parser.parse(input_data);
         },
         .pdb => blk: {
             var parser = pdb_parser.PdbParser.init(arena);
             parser.model_num = config.model_num;
-            break :blk try parser.parseFile(input_path);
+            break :blk try parser.parse(input_data);
         },
     };
 
@@ -279,12 +297,13 @@ fn processOneFileImpl(
             .legacy => ".dssp",
         };
 
-        // Find base filename (remove extension)
-        var base_end: usize = filename.len;
-        for (filename, 0..) |c, i| {
+        // Strip .gz extension first if present, then find base filename
+        const filename_without_gz = gzip.stripGzExtension(filename);
+        var base_end: usize = filename_without_gz.len;
+        for (filename_without_gz, 0..) |c, i| {
             if (c == '.') base_end = i;
         }
-        const base_name = filename[0..base_end];
+        const base_name = filename_without_gz[0..base_end];
 
         const output_filename = try std.fmt.allocPrint(arena, "{s}{s}", .{ base_name, output_ext });
         const output_path = try std.fs.path.join(arena, &.{ out_dir, output_filename });
@@ -661,4 +680,10 @@ test "detectFormat" {
     try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.pdb"));
     try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.ent"));
     try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test")); // default
+    // Gzip compressed files
+    try std.testing.expectEqual(InputFormat.json, detectFormat("test.json.gz"));
+    try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test.cif.gz"));
+    try std.testing.expectEqual(InputFormat.mmcif, detectFormat("test.mmcif.gz"));
+    try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.pdb.gz"));
+    try std.testing.expectEqual(InputFormat.pdb, detectFormat("test.ent.gz"));
 }
