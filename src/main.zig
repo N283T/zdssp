@@ -6,6 +6,9 @@ const json_parser = dssp_zig.json_parser;
 const mmcif_parser = dssp_zig.mmcif_parser;
 const pdb_parser = dssp_zig.pdb_parser;
 
+/// Maximum file size for reading (100 MB)
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+
 /// Supported input file formats
 const InputFormat = enum {
     json,
@@ -105,7 +108,7 @@ pub fn main() !void {
     // Read and parse input file
     const parse_result = switch (input_format) {
         .json => blk: {
-            const input_data = std.fs.cwd().readFileAlloc(allocator, input_path, 100 * 1024 * 1024) catch |err| {
+            const input_data = std.fs.cwd().readFileAlloc(allocator, input_path, MAX_FILE_SIZE) catch |err| {
                 std.debug.print("Error reading input file: {}\n", .{err});
                 return fatal("Could not read input file");
             };

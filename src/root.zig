@@ -12,7 +12,6 @@ pub const dssp = @import("dssp.zig");
 pub const accessibility = @import("accessibility.zig");
 pub const json_writer = @import("json_writer.zig");
 pub const neighbor_list = @import("neighbor_list.zig");
-pub const thread_pool = @import("thread_pool.zig");
 pub const simd = @import("simd.zig");
 
 // Re-export primary types at package level
@@ -41,6 +40,5 @@ test {
     _ = accessibility;
     _ = json_writer;
     _ = neighbor_list;
-    _ = thread_pool;
     _ = simd;
 }

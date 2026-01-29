@@ -46,6 +46,9 @@ const SideChainAtom = residue_mod.SideChainAtom;
 const SSBond = json_parser.SSBond;
 const ParseResult = json_parser.ParseResult;
 
+/// Maximum file size for reading (100 MB)
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+
 /// Error types for PDB parsing
 pub const ParseError = error{
     /// No ATOM records found
@@ -162,7 +165,7 @@ pub const PdbParser = struct {
         };
         defer file.close();
 
-        const source = file.readToEndAlloc(self.allocator, 100 * 1024 * 1024) catch {
+        const source = file.readToEndAlloc(self.allocator, MAX_FILE_SIZE) catch {
             return ParseError.OutOfMemory;
         };
         defer self.allocator.free(source);

@@ -328,14 +328,14 @@ pub fn calculateAccessibilities(residues: []Residue, allocator: Allocator) !void
         for (backbone_atoms) |ba| {
             const neighbours = try collectNeighbours(ba.pos, ba.radius, residues, allocator);
             defer allocator.free(neighbours);
-            total += calculateAtomSurface(ba.radius, neighbours);
+            total += calculateAtomSurfaceSimd(ba.radius, neighbours);
         }
 
         // Side chain atoms
         for (res.side_chain) |sc| {
             const neighbours = try collectNeighbours(sc.pos, types.kRadiusSideAtom, residues, allocator);
             defer allocator.free(neighbours);
-            total += calculateAtomSurface(types.kRadiusSideAtom, neighbours);
+            total += calculateAtomSurfaceSimd(types.kRadiusSideAtom, neighbours);
         }
 
         res.accessibility = total;
@@ -459,7 +459,7 @@ pub fn calculateAccessibilitiesOptimized(residues: []Residue, allocator: Allocat
                 ba.pos, ba.radius, residues, res, residue_neighbors[i],
                 residue_aabbs, &neighbour_buffer,
             );
-            total += calculateAtomSurface(ba.radius, neighbour_buffer[0..n_neighbours]);
+            total += calculateAtomSurfaceSimd(ba.radius, neighbour_buffer[0..n_neighbours]);
         }
 
         for (res.side_chain) |sc| {
@@ -467,7 +467,7 @@ pub fn calculateAccessibilitiesOptimized(residues: []Residue, allocator: Allocat
                 sc.pos, types.kRadiusSideAtom, residues, res, residue_neighbors[i],
                 residue_aabbs, &neighbour_buffer,
             );
-            total += calculateAtomSurface(types.kRadiusSideAtom, neighbour_buffer[0..n_neighbours]);
+            total += calculateAtomSurfaceSimd(types.kRadiusSideAtom, neighbour_buffer[0..n_neighbours]);
         }
 
         res.accessibility = total;
@@ -515,7 +515,7 @@ fn parallelWorker(ctx: ParallelContext, start: usize, end: usize) void {
                 ba.pos, ba.radius, ctx.residues, res, ctx.residue_neighbors[i],
                 ctx.residue_aabbs, &neighbour_buffer,
             );
-            total += calculateAtomSurface(ba.radius, neighbour_buffer[0..n_neighbours]);
+            total += calculateAtomSurfaceSimd(ba.radius, neighbour_buffer[0..n_neighbours]);
         }
 
         // Process side chain atoms
@@ -524,7 +524,7 @@ fn parallelWorker(ctx: ParallelContext, start: usize, end: usize) void {
                 sc.pos, types.kRadiusSideAtom, ctx.residues, res, ctx.residue_neighbors[i],
                 ctx.residue_aabbs, &neighbour_buffer,
             );
-            total += calculateAtomSurface(types.kRadiusSideAtom, neighbour_buffer[0..n_neighbours]);
+            total += calculateAtomSurfaceSimd(types.kRadiusSideAtom, neighbour_buffer[0..n_neighbours]);
         }
 
         ctx.results[i] = total;
@@ -582,6 +582,7 @@ fn collectNeighboursNoAlloc(
 }
 
 /// Add neighbour to pre-allocated buffer (no allocation)
+/// Buffer size of 512 is sufficient for typical proteins (~20-50 neighbors per atom).
 fn addNeighbourToBuffer(
     buffer: []NeighbourAtom,
     count: usize,
@@ -590,7 +591,12 @@ fn addNeighbourToBuffer(
     nb_pos: Vec3f32,
     nb_radius: f32,
 ) usize {
-    if (count >= buffer.len) return count; // Buffer full
+    if (count >= buffer.len) {
+        // Buffer full - this should not happen with typical proteins
+        // If this triggers, increase buffer size or use dynamic allocation
+        std.debug.assert(false);
+        return count;
+    }
 
     const nb_extended = nb_radius + types.kRadiusWater;
     const dist_sq = atom.distanceSq(nb_pos);
@@ -610,60 +616,8 @@ fn addNeighbourToBuffer(
     return count;
 }
 
-/// Non-allocating version for thread safety (uses thread-local allocation pattern)
-fn collectNeighboursFromListNoAlloc(
-    atom: Vec3f32,
-    atom_radius: f32,
-    residues: []const Residue,
-    self_residue: *const Residue,
-    residue_neighbors: []const u32,
-    allocator: Allocator,
-) ![]NeighbourAtom {
-    // Same as collectNeighboursFromList but takes explicit allocator
-    var neighbours: std.ArrayListAligned(NeighbourAtom, null) = .empty;
-    errdefer neighbours.deinit(allocator);
-
-    const probe = atom_radius + types.kRadiusWater;
-
-    // Add self-residue atoms
-    try addNeighbour(&neighbours, allocator, atom, probe, self_residue.n, types.kRadiusN);
-    try addNeighbour(&neighbours, allocator, atom, probe, self_residue.ca, types.kRadiusCA);
-    try addNeighbour(&neighbours, allocator, atom, probe, self_residue.c, types.kRadiusC);
-    try addNeighbour(&neighbours, allocator, atom, probe, self_residue.o, types.kRadiusO);
-    for (self_residue.side_chain) |sc| {
-        try addNeighbour(&neighbours, allocator, atom, probe, sc.pos, types.kRadiusSideAtom);
-    }
-
-    for (residue_neighbors) |j| {
-        const res = &residues[j];
-        if (!res.complete) continue;
-
-        // AABB early rejection
-        const aabb = AABB.fromResidue(res);
-        if (!aabb.intersectsSphere(atom, probe)) continue;
-
-        try addNeighbour(&neighbours, allocator, atom, probe, res.n, types.kRadiusN);
-        try addNeighbour(&neighbours, allocator, atom, probe, res.ca, types.kRadiusCA);
-        try addNeighbour(&neighbours, allocator, atom, probe, res.c, types.kRadiusC);
-        try addNeighbour(&neighbours, allocator, atom, probe, res.o, types.kRadiusO);
-
-        for (res.side_chain) |sc| {
-            try addNeighbour(&neighbours, allocator, atom, probe, sc.pos, types.kRadiusSideAtom);
-        }
-    }
-
-    std.mem.sort(NeighbourAtom, neighbours.items, {}, struct {
-        fn lessThan(_: void, a: NeighbourAtom, b: NeighbourAtom) bool {
-            return a.distance < b.distance;
-        }
-    }.lessThan);
-
-    return neighbours.toOwnedSlice(allocator);
-}
-
-/// Calculate surface accessibility using multiple threads.
-/// Falls back to single-threaded if threading fails.
 /// Calculate surface accessibility for all residues using parallel threads.
+/// n_threads: 0 = auto-detect (default), 1 = single-threaded, N = use N threads
 /// n_threads: 0 = auto-detect (default), 1 = single-threaded, N = use N threads
 pub fn calculateAccessibilitiesParallel(residues: []Residue, allocator: Allocator, n_threads_config: usize) !void {
     const n = residues.len;
