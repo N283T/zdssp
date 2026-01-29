@@ -329,3 +329,96 @@ class TestCalculateBatch:
         """Test error when input directory doesn't exist."""
         with pytest.raises(FileNotFoundError, match="Input directory not found"):
             calculate_batch("/nonexistent/directory")
+
+    def test_batch_recursive(self, tmp_path: Path) -> None:
+        """Test recursive batch processing with subdirectories."""
+        # Create directory structure with nested subdirs
+        input_dir = tmp_path / "input"
+        subdir1 = input_dir / "subdir1"
+        subdir2 = input_dir / "subdir2"
+        subdir1.mkdir(parents=True)
+        subdir2.mkdir(parents=True)
+        output_dir = tmp_path / "output"
+
+        # Copy test file to different locations
+        import shutil
+
+        src_file = TEST_DATA_DIR / "1CRN.cif"
+        if not src_file.exists():
+            pytest.skip("Test data not available")
+
+        shutil.copy(src_file, input_dir / "root.cif")
+        shutil.copy(src_file, subdir1 / "nested1.cif")
+        shutil.copy(src_file, subdir2 / "nested2.cif")
+
+        # Non-recursive should only find root file
+        result_flat = calculate_batch(
+            input_dir, output_dir=output_dir, input_format="cif", quiet=True
+        )
+        assert result_flat.successful == 1
+        assert "root" in result_flat.results
+
+        # Clean output dir
+        shutil.rmtree(output_dir)
+
+        # Recursive should find all files
+        result_recursive = calculate_batch(
+            input_dir,
+            output_dir=output_dir,
+            input_format="cif",
+            recursive=True,
+            quiet=True,
+        )
+        assert result_recursive.successful == 3
+
+        # Check that subdirectory structure is preserved in keys
+        keys = set(result_recursive.results.keys())
+        assert "root" in keys
+        assert "subdir1/nested1" in keys or "subdir1\\nested1" in keys
+        assert "subdir2/nested2" in keys or "subdir2\\nested2" in keys
+
+        # Check output directory structure
+        assert (output_dir / "root.dssp.json").exists()
+        assert (output_dir / "subdir1" / "nested1.dssp.json").exists()
+        assert (output_dir / "subdir2" / "nested2.dssp.json").exists()
+
+
+@pytest.mark.skipif(
+    not (TEST_DATA_DIR / "1CRN.cif").exists(),
+    reason="Test data not available",
+)
+class TestReferenceComparison:
+    """Test DSSP output against known reference values."""
+
+    def test_1crn_secondary_structure(self) -> None:
+        """Test 1CRN secondary structure matches reference DSSP."""
+        result = calculate_from_file(TEST_DATA_DIR / "1CRN.cif")
+
+        # Expected secondary structure from reference DSSP
+        # (Space = coil, E = strand, S = bend, H = helix, T = turn, G = 3-10 helix)
+        # 46 residues total, last 2 are coil (spaces)
+        expected_ss = " EE SSHHHHHHHHHHHTTT  HHHHHHHHS EE SSS   GGG  "
+
+        actual_ss = result.get_secondary_structure()
+        assert actual_ss == expected_ss, (
+            f"Expected: {expected_ss!r}\nActual: {actual_ss!r}"
+        )
+
+    def test_1crn_residue_count(self) -> None:
+        """Test 1CRN has correct number of residues."""
+        result = calculate_from_file(TEST_DATA_DIR / "1CRN.cif")
+        assert result.statistics.total_residues == 46
+
+    def test_1crn_disulfide_bonds(self) -> None:
+        """Test 1CRN has correct number of disulfide bonds."""
+        result = calculate_from_file(TEST_DATA_DIR / "1CRN.cif")
+        # Crambin has 3 disulfide bonds (Cys3-Cys40, Cys4-Cys32, Cys16-Cys26)
+        assert result.statistics.ss_bond_count == 3
+
+    def test_1crn_sequence(self) -> None:
+        """Test 1CRN sequence."""
+        result = calculate_from_file(TEST_DATA_DIR / "1CRN.cif")
+        sequence = result.get_sequence()
+        # Crambin sequence starts with TTCCPSIVARSNFNVCRLPGT...
+        assert sequence.startswith("TTC")
+        assert len(sequence) == 46
