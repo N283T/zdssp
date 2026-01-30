@@ -24,6 +24,8 @@ pub const DsspConfig = struct {
     calculate_accessibility: bool = true,
     /// Number of threads for accessibility calculation (0 = auto-detect)
     n_threads: usize = 0,
+    /// Collect timing information for each step
+    collect_timing: bool = false,
 };
 
 // ---------------------------------------------------------------------------
@@ -65,12 +67,31 @@ pub const Statistics = struct {
 // Result
 // ---------------------------------------------------------------------------
 
+/// Timing breakdown for each calculation step (nanoseconds)
+pub const StepTimings = struct {
+    chain_breaks_ns: u64 = 0,
+    hydrogen_ns: u64 = 0,
+    geometry_ns: u64 = 0,
+    near_pairs_ns: u64 = 0,
+    hbond_ns: u64 = 0,
+    beta_sheet_ns: u64 = 0,
+    helix_ns: u64 = 0,
+    pp_helix_ns: u64 = 0,
+    accessibility_ns: u64 = 0,
+    total_ns: u64 = 0,
+
+    pub fn totalMs(self: StepTimings) f64 {
+        return @as(f64, @floatFromInt(self.total_ns)) / 1_000_000.0;
+    }
+};
+
 pub const DsspResult = struct {
     residues: []Residue,
     ss_bonds: []json_parser.SSBond,
     statistics: Statistics,
     side_chain_storage: []residue_mod.SideChainAtom,
     near_pairs: [][2]u32,
+    timings: ?StepTimings = null,
     allocator: Allocator,
 
     pub fn deinit(self: *DsspResult) void {
@@ -115,8 +136,23 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
     const ss_bonds = parse_result.ss_bonds;
     const side_chain_storage = parse_result.side_chain_storage;
 
+    var timings = StepTimings{};
+    const collect_timing = config.collect_timing;
+    var total_start: i128 = 0;
+    var step_start: i128 = 0;
+
+    if (collect_timing) {
+        total_start = std.time.nanoTimestamp();
+        step_start = total_start;
+    }
+
     // Step 2: Detect chain breaks
     residue_mod.detectChainBreaks(residues);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.chain_breaks_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 3: Number residues sequentially
     for (residues, 0..) |*res, i| {
@@ -125,9 +161,19 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 
     // Step 4: Assign hydrogens
     residue_mod.assignHydrogen(residues);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.hydrogen_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 5: Calculate backbone geometry
     residue_mod.calculateGeometry(residues);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.geometry_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 6: Mark SS bonds - each bond gets a unique number shared by both cysteines
     // Use u16 to support proteins with more than 255 disulfide bonds
@@ -144,22 +190,52 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 
     // Step 7: Find near pairs (spatial hash grid for O(N + pairs) instead of O(N²))
     const near_pairs = hbond_mod.findNearPairsOptimized(residues, allocator) catch return CalculateError.OutOfMemory;
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.near_pairs_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 8: Calculate H-bond energies
     hbond_mod.calculateHBondEnergies(residues, near_pairs);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.hbond_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 9: Calculate beta sheets
     beta_sheet.calculateBetaSheets(residues, near_pairs, allocator) catch return CalculateError.OutOfMemory;
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.beta_sheet_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 10: Calculate helices
     helix.calculateAlphaHelices(residues, config.prefer_pi_helices);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.helix_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 11: Calculate PP-II helices
     helix.calculatePPHelices(residues, config.pp_stretch);
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.pp_helix_ns = @intCast(now - step_start);
+        step_start = now;
+    }
 
     // Step 12: Calculate surface accessibility (spatial hash grid optimized)
     if (config.calculate_accessibility) {
         accessibility_mod.calculateAccessibilitiesParallel(residues, allocator, config.n_threads) catch return CalculateError.OutOfMemory;
+    }
+    if (collect_timing) {
+        const now = std.time.nanoTimestamp();
+        timings.accessibility_ns = @intCast(now - step_start);
+        timings.total_ns = @intCast(now - total_start);
     }
 
     // Step 13: Collect statistics
@@ -171,6 +247,7 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
         .statistics = stats,
         .side_chain_storage = side_chain_storage,
         .near_pairs = near_pairs,
+        .timings = if (collect_timing) timings else null,
         .allocator = allocator,
     };
 }

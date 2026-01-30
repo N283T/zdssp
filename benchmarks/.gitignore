@@ -1,0 +1,20 @@
+# Python virtual environment
+.venv/
+
+# Cache
+.ruff_cache/
+__pycache__/
+
+# Downloaded structure files
+*.cif
+*.pdb
+*.ent
+
+# Benchmark results (regenerated)
+results/*
+!results/.gitkeep
+
+# Keep inputs directory structure but ignore large files
+inputs/*.json
+inputs/*.json.gz
+!inputs/.gitkeep

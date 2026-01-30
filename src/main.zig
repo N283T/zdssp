@@ -181,6 +181,7 @@ pub fn main() !void {
         .pp_stretch = config.pp_stretch,
         .calculate_accessibility = !config.no_accessibility,
         .n_threads = config.n_threads,
+        .collect_timing = config.show_timing,
     };
 
     var result = dssp.calculateFromParseResult(allocator, parse_result, dssp_config) catch |err| {
@@ -189,23 +190,38 @@ pub fn main() !void {
     };
     defer result.deinit();
 
-    // Record DSSP calculation time
-    var dssp_time_ns: u64 = 0;
-    if (timer) |*t| {
-        dssp_time_ns = t.read();
-    }
-
-    // Print timing if requested
+    // Print timing if requested (to stderr for easy parsing)
     if (config.show_timing) {
         const parse_ms = @as(f64, @floatFromInt(parse_time_ns)) / 1_000_000.0;
-        const dssp_ms = @as(f64, @floatFromInt(dssp_time_ns)) / 1_000_000.0;
-        const total_ms = parse_ms + dssp_ms;
-        std.debug.print("Timing: parse={d:.1}ms dssp={d:.1}ms total={d:.1}ms residues={d}\n", .{
-            parse_ms,
-            dssp_ms,
-            total_ms,
-            result.statistics.total_residues,
-        });
+        if (result.timings) |t| {
+            const toMs = struct {
+                fn f(ns: u64) f64 {
+                    return @as(f64, @floatFromInt(ns)) / 1_000_000.0;
+                }
+            }.f;
+            std.debug.print(
+                \\TIMING: residues={d} parse_ms={d:.3} chain_breaks_ms={d:.3} hydrogen_ms={d:.3} geometry_ms={d:.3} near_pairs_ms={d:.3} hbond_ms={d:.3} beta_sheet_ms={d:.3} helix_ms={d:.3} pp_helix_ms={d:.3} accessibility_ms={d:.3} calc_total_ms={d:.3}
+                \\
+            , .{
+                result.statistics.total_residues,
+                parse_ms,
+                toMs(t.chain_breaks_ns),
+                toMs(t.hydrogen_ns),
+                toMs(t.geometry_ns),
+                toMs(t.near_pairs_ns),
+                toMs(t.hbond_ns),
+                toMs(t.beta_sheet_ns),
+                toMs(t.helix_ns),
+                toMs(t.pp_helix_ns),
+                toMs(t.accessibility_ns),
+                toMs(t.total_ns),
+            });
+        } else {
+            std.debug.print("TIMING: residues={d} parse_ms={d:.3}\n", .{
+                result.statistics.total_residues,
+                parse_ms,
+            });
+        }
     }
 
     // Write output
