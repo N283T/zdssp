@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -11,24 +12,38 @@ from scripts.run import (
     BenchmarkResult,
     TimingResult,
     find_mkdssp_binary,
-    parse_timing,
+    parse_timing_json,
     parse_timing_mkdssp,
-    parse_timing_zig,
     write_comparison_csv,
 )
 
 
-class TestParseTimingZig:
-    """Tests for parse_timing_zig function."""
+class TestParseTimingJson:
+    """Tests for parse_timing_json function."""
 
-    def test_parse_valid_output(self) -> None:
-        stderr = (
-            "TIMING: residues=46 parse_ms=0.123 chain_breaks_ms=0.001 "
-            "hydrogen_ms=0.002 geometry_ms=0.003 near_pairs_ms=0.004 "
-            "hbond_ms=0.005 beta_sheet_ms=0.006 helix_ms=0.007 "
-            "pp_helix_ms=0.008 accessibility_ms=0.009 calc_total_ms=0.045"
-        )
-        result = parse_timing_zig(stderr)
+    def test_parse_valid_json(self, tmp_path: Path) -> None:
+        """Test parsing a valid JSON timing file."""
+        timing_data = {
+            "residues": 46,
+            "parse_ms": 0.123,
+            "dssp": {
+                "chain_breaks_ms": 0.001,
+                "hydrogen_ms": 0.002,
+                "geometry_ms": 0.003,
+                "near_pairs_ms": 0.004,
+                "hbond_ms": 0.005,
+                "beta_sheet_ms": 0.006,
+                "helix_ms": 0.007,
+                "pp_helix_ms": 0.008,
+                "accessibility_ms": 0.009,
+                "total_ms": 0.045,
+            },
+            "total_ms": 0.168,
+        }
+        json_file = tmp_path / "timing.json"
+        json_file.write_text(json.dumps(timing_data))
+
+        result = parse_timing_json(json_file)
 
         assert result is not None
         assert result.residues == 46
@@ -44,27 +59,31 @@ class TestParseTimingZig:
         assert result.accessibility_ms == pytest.approx(0.009)
         assert result.calc_total_ms == pytest.approx(0.045)
 
-    def test_parse_with_extra_output(self) -> None:
-        stderr = (
-            "Some other output\n"
-            "TIMING: residues=100 parse_ms=1.0 chain_breaks_ms=0.1 "
-            "hydrogen_ms=0.2 geometry_ms=0.3 near_pairs_ms=0.4 "
-            "hbond_ms=0.5 beta_sheet_ms=0.6 helix_ms=0.7 "
-            "pp_helix_ms=0.8 accessibility_ms=0.9 calc_total_ms=4.5\n"
-            "More output"
-        )
-        result = parse_timing_zig(stderr)
+    def test_parse_minimal_json(self, tmp_path: Path) -> None:
+        """Test parsing JSON without dssp breakdown."""
+        timing_data = {"residues": 100, "parse_ms": 1.0, "total_ms": 2.0}
+        json_file = tmp_path / "timing.json"
+        json_file.write_text(json.dumps(timing_data))
+
+        result = parse_timing_json(json_file)
 
         assert result is not None
         assert result.residues == 100
-        assert result.calc_total_ms == pytest.approx(4.5)
+        assert result.parse_ms == pytest.approx(1.0)
+        # dssp fields default to 0.0
+        assert result.chain_breaks_ms == 0.0
+        assert result.accessibility_ms == 0.0
 
-    def test_parse_invalid_output(self) -> None:
-        result = parse_timing_zig("no timing info here")
+    def test_parse_nonexistent_file(self, tmp_path: Path) -> None:
+        """Test parsing nonexistent file returns None."""
+        result = parse_timing_json(tmp_path / "nonexistent.json")
         assert result is None
 
-    def test_parse_empty_string(self) -> None:
-        result = parse_timing_zig("")
+    def test_parse_invalid_json(self, tmp_path: Path) -> None:
+        """Test parsing invalid JSON returns None."""
+        json_file = tmp_path / "invalid.json"
+        json_file.write_text("not valid json")
+        result = parse_timing_json(json_file)
         assert result is None
 
 
@@ -96,27 +115,6 @@ class TestParseTimingMkdssp:
     def test_parse_invalid_output(self) -> None:
         result = parse_timing_mkdssp("no timing info")
         assert result is None
-
-
-class TestParseTiming:
-    """Tests for unified parse_timing function."""
-
-    def test_dispatch_to_zig(self) -> None:
-        stderr = (
-            "TIMING: residues=46 parse_ms=0.1 chain_breaks_ms=0.0 "
-            "hydrogen_ms=0.0 geometry_ms=0.0 near_pairs_ms=0.0 "
-            "hbond_ms=0.0 beta_sheet_ms=0.0 helix_ms=0.0 "
-            "pp_helix_ms=0.0 accessibility_ms=0.0 calc_total_ms=0.1"
-        )
-        result = parse_timing(stderr, is_mkdssp=False)
-        assert result is not None
-        assert result.residues == 46
-
-    def test_dispatch_to_mkdssp(self) -> None:
-        stderr = "TIMING: residues=100 parse_ms=1.0 calc_total_ms=5.0"
-        result = parse_timing(stderr, is_mkdssp=True)
-        assert result is not None
-        assert result.residues == 100
 
 
 class TestFindMkdsspBinary:

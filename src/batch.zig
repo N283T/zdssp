@@ -35,6 +35,7 @@ pub const BatchConfig = struct {
     model_num: ?u32 = 1,
     calculate_accessibility: bool = true,
     show_timing: bool = false,
+    timing_json_path: ?[]const u8 = null, // Write timing data to JSON file
     quiet: bool = false,
     recursive: bool = false, // Recursively scan subdirectories
 };
@@ -265,6 +266,34 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
 
 /// Maximum file size for reading (100 MB)
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
+
+/// Write batch timing data to JSON file (summary only, wall time)
+pub fn writeTimingJson(result: BatchResult, path: []const u8) !void {
+    const file = try std.fs.cwd().createFile(path, .{});
+    defer file.close();
+
+    var write_buf: [4096]u8 = undefined;
+    var buffered = file.writer(&write_buf);
+    const writer = &buffered.interface;
+
+    const ns_to_ms = 1_000_000.0;
+    const total_ms = @as(f64, @floatFromInt(result.total_time_ns)) / ns_to_ms;
+    const dssp_ms = @as(f64, @floatFromInt(result.total_dssp_time_ns)) / ns_to_ms;
+
+    try writer.writeAll("{");
+    try writer.print("\"total_files\":{d}", .{result.total_files});
+    try writer.print(",\"successful\":{d}", .{result.successful});
+    try writer.print(",\"failed\":{d}", .{result.failed});
+    try writer.print(",\"total_dssp_time_ms\":{d:.3}", .{dssp_ms});
+    try writer.print(",\"total_time_ms\":{d:.3}", .{total_ms});
+    if (result.successful > 0) {
+        const throughput = @as(f64, @floatFromInt(result.successful)) / (total_ms / 1000.0);
+        try writer.print(",\"throughput_files_per_sec\":{d:.1}", .{throughput});
+    }
+    try writer.writeAll("}\n");
+
+    try buffered.interface.flush();
+}
 
 /// Process a single file and return result
 fn processOneFile(
