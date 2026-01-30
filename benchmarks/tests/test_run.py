@@ -13,7 +13,7 @@ from scripts.run import (
     TimingResult,
     find_mkdssp_binary,
     parse_timing_json,
-    parse_timing_mkdssp,
+    parse_timing_json_mkdssp,
     write_comparison_csv,
 )
 
@@ -87,12 +87,20 @@ class TestParseTimingJson:
         assert result is None
 
 
-class TestParseTimingMkdssp:
-    """Tests for parse_timing_mkdssp function."""
+class TestParseTimingJsonMkdssp:
+    """Tests for parse_timing_json_mkdssp function."""
 
-    def test_parse_valid_output(self) -> None:
-        stderr = "TIMING: residues=100 parse_ms=1.234 calc_total_ms=5.678"
-        result = parse_timing_mkdssp(stderr)
+    def test_parse_valid_json(self, tmp_path: Path) -> None:
+        """Test parsing a valid mkdssp JSON timing file."""
+        timing_data = {
+            "residues": 100,
+            "parse_ms": 1.234,
+            "calc_total_ms": 5.678,
+        }
+        json_file = tmp_path / "timing.json"
+        json_file.write_text(json.dumps(timing_data))
+
+        result = parse_timing_json_mkdssp(json_file)
 
         assert result is not None
         assert result.residues == 100
@@ -102,18 +110,29 @@ class TestParseTimingMkdssp:
         assert result.chain_breaks_ms == 0.0
         assert result.accessibility_ms == 0.0
 
-    def test_parse_with_extra_output(self) -> None:
-        stderr = (
-            "Loading file...\nTIMING: residues=500 parse_ms=10.5 calc_total_ms=25.3\n"
-        )
-        result = parse_timing_mkdssp(stderr)
+    def test_parse_partial_json(self, tmp_path: Path) -> None:
+        """Test parsing JSON with missing fields uses defaults."""
+        timing_data = {"residues": 50}  # Missing parse_ms and calc_total_ms
+        json_file = tmp_path / "timing.json"
+        json_file.write_text(json.dumps(timing_data))
+
+        result = parse_timing_json_mkdssp(json_file)
 
         assert result is not None
-        assert result.residues == 500
-        assert result.calc_total_ms == pytest.approx(25.3)
+        assert result.residues == 50
+        assert result.parse_ms == 0.0  # Default
+        assert result.calc_total_ms == 0.0  # Default
 
-    def test_parse_invalid_output(self) -> None:
-        result = parse_timing_mkdssp("no timing info")
+    def test_parse_nonexistent_file(self, tmp_path: Path) -> None:
+        """Test parsing nonexistent file returns None."""
+        result = parse_timing_json_mkdssp(tmp_path / "nonexistent.json")
+        assert result is None
+
+    def test_parse_invalid_json(self, tmp_path: Path) -> None:
+        """Test parsing invalid JSON returns None."""
+        json_file = tmp_path / "invalid.json"
+        json_file.write_text("not valid json")
+        result = parse_timing_json_mkdssp(json_file)
         assert result is None
 
 
