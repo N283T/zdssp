@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import csv
 import json
-import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -99,13 +98,19 @@ class BenchmarkResult:
         return stdev(t.calc_total_ms for t in self.timings)
 
 
-# mkdssp outputs simpler timing (no per-step breakdown) - still uses regex
-TIMING_PATTERN_MKDSSP = re.compile(
-    r"TIMING: "
-    r"residues=(\d+) "
-    r"parse_ms=([\d.]+) "
-    r"calc_total_ms=([\d.]+)"
-)
+def parse_timing_json_mkdssp(json_path: Path) -> TimingResult | None:
+    """Parse timing output from mkdssp --timing-json (simpler format)."""
+    try:
+        with open(json_path) as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    return TimingResult(
+        residues=data.get("residues", 0),
+        parse_ms=data.get("parse_ms", 0.0),
+        calc_total_ms=data.get("calc_total_ms", 0.0),
+    )
 
 
 def parse_timing_json(json_path: Path) -> TimingResult | None:
@@ -133,18 +138,6 @@ def parse_timing_json(json_path: Path) -> TimingResult | None:
     )
 
 
-def parse_timing_mkdssp(stderr: str) -> TimingResult | None:
-    """Parse timing output from mkdssp --timing (regex-based)."""
-    match = TIMING_PATTERN_MKDSSP.search(stderr)
-    if not match:
-        return None
-    return TimingResult(
-        residues=int(match.group(1)),
-        parse_ms=float(match.group(2)),
-        calc_total_ms=float(match.group(3)),
-    )
-
-
 def run_benchmark(
     dssp_path: Path,
     input_file: Path,
@@ -160,9 +153,29 @@ def run_benchmark(
         iterations=iterations,
     )
 
-    if is_mkdssp:
-        # mkdssp uses --timing with regex parsing
-        cmd = [str(dssp_path), "--timing", "--output-format", "dssp", str(input_file)]
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+        timing_path = Path(tf.name)
+
+    try:
+        # Build command based on implementation
+        if is_mkdssp:
+            cmd = [
+                str(dssp_path),
+                "--timing-json",
+                str(timing_path),
+                "--output-format",
+                "dssp",
+                str(input_file),
+            ]
+            parser = parse_timing_json_mkdssp
+        else:
+            cmd = [
+                str(dssp_path),
+                str(input_file),
+                "--timing-json",
+                str(timing_path),
+            ]
+            parser = parse_timing_json
 
         # Warmup runs
         for _ in range(warmup):
@@ -170,39 +183,14 @@ def run_benchmark(
 
         # Timed runs
         for _ in range(iterations):
-            proc = subprocess.run(cmd, capture_output=True, check=True)
-            timing = parse_timing_mkdssp(proc.stderr.decode(errors="replace"))
+            subprocess.run(cmd, capture_output=True, check=True)
+            timing = parser(timing_path)
             if timing:
                 result.timings.append(timing)
                 if result.residues == 0:
                     result.residues = timing.residues
-    else:
-        # dssp_zig uses --timing-json for machine-readable output
-        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
-            timing_path = Path(tf.name)
-
-        try:
-            cmd = [
-                str(dssp_path),
-                str(input_file),
-                "--timing-json",
-                str(timing_path),
-            ]
-
-            # Warmup runs
-            for _ in range(warmup):
-                subprocess.run(cmd, capture_output=True, check=True)
-
-            # Timed runs
-            for _ in range(iterations):
-                subprocess.run(cmd, capture_output=True, check=True)
-                timing = parse_timing_json(timing_path)
-                if timing:
-                    result.timings.append(timing)
-                    if result.residues == 0:
-                        result.residues = timing.residues
-        finally:
-            timing_path.unlink(missing_ok=True)
+    finally:
+        timing_path.unlink(missing_ok=True)
 
     return result
 
