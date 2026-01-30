@@ -228,7 +228,7 @@ def run_zig(
         str(input_file),
         "--timing-json",
         str(timing_path),
-        f"--threads={n_threads}",
+        f"--n-threads={n_threads}",
     ]
 
     subprocess.run(cmd, capture_output=True, check=True)
