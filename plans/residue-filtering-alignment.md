@@ -111,4 +111,4 @@ Expected: No more "Residue count mismatch" errors.
 - Completeness check: `dssp.cpp:371` sets `mComplete` based on backbone atoms
 
 ---
-- [ ] **DONE** - Fix implemented and verified
+- [x] **DONE** - Fix implemented and verified
