@@ -55,6 +55,9 @@ const Bridge = struct {
     bridge_type: BridgeType,
     sheet: u32 = 0,
     ladder: u32 = 0,
+    // Chain ID for sorting (copied from first residue)
+    chain_id: [4]u8 = .{ ' ', ' ', ' ', ' ' },
+    chain_id_len: u8 = 0,
     // Residue indices on the i-side and j-side of the bridge
     i_indices: std.ArrayListAligned(u32, null) = .empty,
     j_indices: std.ArrayListAligned(u32, null) = .empty,
@@ -78,6 +81,21 @@ const Bridge = struct {
 
     fn jEnd(self: *const Bridge) u32 {
         return if (self.j_indices.items.len > 0) self.j_indices.items[self.j_indices.items.len - 1] else 0;
+    }
+
+    fn getChainId(self: *const Bridge) []const u8 {
+        return self.chain_id[0..self.chain_id_len];
+    }
+
+    /// Comparison for sorting: chain_id first, then iBegin()
+    fn lessThan(_: void, a: Bridge, b: Bridge) bool {
+        const a_chain = a.chain_id[0..a.chain_id_len];
+        const b_chain = b.chain_id[0..b.chain_id_len];
+        const chain_cmp = std.mem.order(u8, a_chain, b_chain);
+        if (chain_cmp != .eq) {
+            return chain_cmp == .lt;
+        }
+        return a.iBegin() < b.iBegin();
     }
 };
 
@@ -113,20 +131,22 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         for (bridges.items) |*bridge| {
             if (bridge.bridge_type != bt) continue;
 
-            const bi_end = bridge.iEnd();
             const bj_end = bridge.jEnd();
 
+            const bi_end = bridge.iEnd();
+            if (i != bi_end + 1) continue; // i must be consecutive (dssp.cpp:899)
+
             if (bt == .parallel) {
-                // Extend parallel ladder: consecutive on both sides
-                if (i == bi_end + 1 and j == bj_end + 1) {
+                // Extend parallel ladder: both i and j consecutive (dssp.cpp:899-908)
+                if (j == bj_end + 1) {
                     try bridge.i_indices.append(allocator, i);
                     try bridge.j_indices.append(allocator, j);
                     extended = true;
                     break;
                 }
             } else {
-                // Extend antiparallel ladder: i goes up, j goes down
-                if (i == bi_end + 1 and j + 1 == bridge.jBegin()) {
+                // Extend antiparallel ladder: both i and j consecutive (dssp.cpp:899,910-916)
+                if (j + 1 == bridge.jBegin()) {
                     try bridge.i_indices.append(allocator, i);
                     // Insert at front for antiparallel
                     try bridge.j_indices.insert(allocator, 0, j);
@@ -139,13 +159,21 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         if (!extended) {
             // Create new bridge
             var new_bridge = Bridge{ .bridge_type = bt };
+            // Copy chain_id from the first residue on i-side
+            const cid = residues[i].getChainId();
+            const cid_len = @min(cid.len, 4);
+            @memcpy(new_bridge.chain_id[0..cid_len], cid[0..cid_len]);
+            new_bridge.chain_id_len = @intCast(cid_len);
             try new_bridge.i_indices.append(allocator, i);
             try new_bridge.j_indices.append(allocator, j);
             try bridges.append(allocator, new_bridge);
         }
     }
 
-    // Step 2: Merge bridges with bulges (dssp.cpp:933-975)
+    // Step 2: Sort bridges by chain and i-index (dssp.cpp:934)
+    std.mem.sort(Bridge, bridges.items, {}, Bridge.lessThan);
+
+    // Step 3: Merge bridges with bulges (dssp.cpp:933-975)
     var bi: usize = 0;
     while (bi < bridges.items.len) : (bi += 1) {
         var bj: usize = bi + 1;
@@ -176,6 +204,17 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
             const jei = bridges.items[bi].jEnd();
             const jbj = bridges.items[bj].jBegin();
             const jej = bridges.items[bj].jEnd();
+
+            // Chain break check (dssp.cpp:950-951)
+            // Skip if there's a chain break in the merge range
+            if (!residue_mod.noChainBreak(residues, @min(ibi, ibj), @max(iei, iej))) {
+                bj += 1;
+                continue;
+            }
+            if (!residue_mod.noChainBreak(residues, @min(jbi, jbj), @max(jei, jej))) {
+                bj += 1;
+                continue;
+            }
 
             var is_bulge = false;
             if (bridges.items[bi].bridge_type == .parallel) {
@@ -214,7 +253,7 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         }
     }
 
-    // Step 3: Group ladders into sheets (dssp.cpp:977-1039)
+    // Step 4: Group ladders into sheets (dssp.cpp:977-1039)
     var ladder_id: u32 = 0;
     var sheet_id: u32 = 1;
 
@@ -253,62 +292,71 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         sheet_id += 1;
     }
 
-    // Step 4: Assign secondary structure to residues
+    // Step 5: Assign secondary structure to residues (dssp.cpp:1066-1107)
+    // Note: mkdssp assigns to ALL residues from front to back, filling gaps
     for (bridges.items) |*bridge| {
         const is_ladder = bridge.i_indices.items.len > 1;
+        const ss: StructureType = if (is_ladder) .strand else .beta_bridge;
 
-        for (bridge.i_indices.items) |idx| {
-            residues[idx].sheet = bridge.sheet;
-
-            // Set beta partners
+        // Assign beta partners for i-side (only actual indices get partners)
+        for (bridge.i_indices.items, 0..) |idx, k| {
             if (residues[idx].beta_partner[0].residue_index == null) {
                 residues[idx].beta_partner[0] = .{
-                    .residue_index = if (bridge.j_indices.items.len > 0) bridge.j_indices.items[0] else null,
+                    .residue_index = if (bridge.j_indices.items.len > k) bridge.j_indices.items[k] else null,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
             } else {
                 residues[idx].beta_partner[1] = .{
-                    .residue_index = if (bridge.j_indices.items.len > 0) bridge.j_indices.items[0] else null,
+                    .residue_index = if (bridge.j_indices.items.len > k) bridge.j_indices.items[k] else null,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
-            }
-
-            // E for strand (ladder), B for isolated bridge
-            if (is_ladder) {
-                residues[idx].secondary_structure = .strand;
-            } else if (residues[idx].secondary_structure == .loop) {
-                residues[idx].secondary_structure = .beta_bridge;
             }
         }
 
-        for (bridge.j_indices.items) |idx| {
+        // Assign SS to ALL residues from iBegin to iEnd (filling gaps)
+        const i_begin = bridge.iBegin();
+        const i_end = bridge.iEnd();
+        var idx: u32 = i_begin;
+        while (idx <= i_end) : (idx += 1) {
+            if (residues[idx].secondary_structure != .strand) {
+                residues[idx].secondary_structure = ss;
+            }
             residues[idx].sheet = bridge.sheet;
+        }
 
-            if (residues[idx].beta_partner[0].residue_index == null) {
-                residues[idx].beta_partner[0] = .{
-                    .residue_index = if (bridge.i_indices.items.len > 0) bridge.i_indices.items[0] else null,
+        // Assign beta partners for j-side (only actual indices get partners)
+        for (bridge.j_indices.items, 0..) |jdx, k| {
+            if (residues[jdx].beta_partner[0].residue_index == null) {
+                residues[jdx].beta_partner[0] = .{
+                    .residue_index = if (bridge.i_indices.items.len > k) bridge.i_indices.items[k] else null,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
             } else {
-                residues[idx].beta_partner[1] = .{
-                    .residue_index = if (bridge.i_indices.items.len > 0) bridge.i_indices.items[0] else null,
+                residues[jdx].beta_partner[1] = .{
+                    .residue_index = if (bridge.i_indices.items.len > k) bridge.i_indices.items[k] else null,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
             }
+        }
 
-            if (is_ladder) {
-                residues[idx].secondary_structure = .strand;
-            } else if (residues[idx].secondary_structure == .loop) {
-                residues[idx].secondary_structure = .beta_bridge;
+        // Assign SS to ALL residues from jBegin to jEnd (filling gaps)
+        const j_begin = bridge.jBegin();
+        const j_end = bridge.jEnd();
+        var jdx: u32 = @min(j_begin, j_end);
+        const j_max: u32 = @max(j_begin, j_end);
+        while (jdx <= j_max) : (jdx += 1) {
+            if (residues[jdx].secondary_structure != .strand) {
+                residues[jdx].secondary_structure = ss;
             }
+            residues[jdx].sheet = bridge.sheet;
         }
     }
 
-    // Step 5: Assign strand numbers within each sheet
+    // Step 6: Assign strand numbers within each sheet
     var strand_nr: u32 = 0;
     var s: u32 = 1;
     while (s < sheet_id) : (s += 1) {
