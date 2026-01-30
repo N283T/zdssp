@@ -179,7 +179,7 @@ def run_benchmark(
             capture_output=True,
             check=True,
         )
-        timing = parse_timing(proc.stderr.decode(), is_mkdssp=is_mkdssp)
+        timing = parse_timing(proc.stderr.decode(errors="replace"), is_mkdssp=is_mkdssp)
         if timing:
             result.timings.append(timing)
             if result.residues == 0:
@@ -407,7 +407,8 @@ def main() -> int:
             calc_ms = result.mean_timing().calc_total_ms
             print(f"{result.residues} residues, {calc_ms:.2f}ms")
         except subprocess.CalledProcessError as e:
-            print(f"Error: {e}", file=sys.stderr)
+            stderr_msg = e.stderr.decode(errors="replace") if e.stderr else ""
+            print(f"Error: {e}\n{stderr_msg}", file=sys.stderr)
             continue
 
         # Run mkdssp if comparison requested
@@ -427,7 +428,8 @@ def main() -> int:
                     f"{result.mean_timing().calc_total_ms:.2f}ms"
                 )
             except subprocess.CalledProcessError as e:
-                print(f"Error: {e}", file=sys.stderr)
+                stderr_msg = e.stderr.decode(errors="replace") if e.stderr else ""
+                print(f"Error: {e}\n{stderr_msg}", file=sys.stderr)
                 continue
 
     if zig_results:

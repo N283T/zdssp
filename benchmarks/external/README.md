@@ -21,7 +21,7 @@ Binary: `dssp-bench/build/mkdssp`
 The fork includes timing patches that output DSSP calculation time to stderr in a format compatible with the benchmark runner:
 
 ```
-TIMING: residues=N parse_ms=X.XXX dssp_ms=X.XXX
+TIMING: residues=N parse_ms=X.XXX calc_total_ms=X.XXX
 ```
 
 This allows fair DSSP-only timing comparison (excluding file I/O where possible).
