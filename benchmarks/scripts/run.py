@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from math import exp, fsum, log
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -265,13 +266,14 @@ def print_comparison(
 
     # Print summary
     if speedups:
-        avg_speedup = mean(speedups)
+        # Geometric mean is appropriate for speedup ratios
+        geometric_mean = exp(fsum(log(s) for s in speedups) / len(speedups))
         overall_speedup = total_mkdssp_ms / total_zig_ms if total_zig_ms > 0 else 0.0
         print(
             f"{'Average':<25} {'-':>8} {total_zig_ms:>10.2f} "
             f"{total_mkdssp_ms:>10.2f} {overall_speedup:>9.2f}x"
         )
-        print(f"  (geometric mean speedup: {avg_speedup:.2f}x)")
+        print(f"  (geometric mean speedup: {geometric_mean:.2f}x)")
 
     print()
 
@@ -433,6 +435,14 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+
+    # Validate argument combinations
+    if args.output_comparison and not args.compare_mkdssp:
+        print(
+            "Error: --output-comparison requires --compare-mkdssp",
+            file=sys.stderr,
+        )
+        return 1
 
     # Resolve dssp_zig path relative to project root
     dssp_path = args.dssp
