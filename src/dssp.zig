@@ -132,9 +132,14 @@ pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig
 ///
 /// This allows using any parser (JSON, mmCIF, PDB) that produces ParseResult.
 pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.ParseResult, config: DsspConfig) CalculateError!DsspResult {
-    const residues = parse_result.residues;
     const ss_bonds = parse_result.ss_bonds;
     const side_chain_storage = parse_result.side_chain_storage;
+
+    // Filter to only complete residues (matching mkdssp behavior: dssp.cpp:1456-1460)
+    // mkdssp uses std::erase_if() to remove incomplete residues before processing
+    const residues = try filterCompleteResidues(allocator, parse_result.residues);
+    // Free the original residues array since we made a filtered copy
+    allocator.free(parse_result.residues);
 
     var timings = StepTimings{};
     const collect_timing = config.collect_timing;
@@ -255,6 +260,64 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Filter residues to match mkdssp behavior:
+/// 1. Keep only complete residues (have all backbone atoms N, CA, C, O)
+/// 2. Deduplicate by (chain_id, seq_id) - keep only first occurrence
+///
+/// mkdssp removes incomplete residues with std::erase_if() before processing,
+/// and implicitly deduplicates through its CIF parsing which keeps first altloc.
+fn filterCompleteResidues(allocator: Allocator, residues: []Residue) ![]Residue {
+    // Use a hash set to track seen (chain_id, seq_id) pairs
+    const SeenKey = struct {
+        chain_id: [4]u8,
+        chain_id_len: u8,
+        seq_id: i32,
+    };
+    var seen = std.AutoHashMap(SeenKey, void).init(allocator);
+    defer seen.deinit();
+
+    // First pass: count residues that pass the filter
+    var count: usize = 0;
+    for (residues) |res| {
+        if (!res.complete) continue;
+
+        const key = SeenKey{
+            .chain_id = res.chain_id,
+            .chain_id_len = res.chain_id_len,
+            .seq_id = res.seq_id,
+        };
+        const result = try seen.getOrPut(key);
+        if (!result.found_existing) {
+            count += 1;
+        }
+    }
+
+    // Allocate filtered array
+    const filtered = try allocator.alloc(Residue, count);
+
+    // Reset seen set for second pass
+    seen.clearRetainingCapacity();
+
+    // Second pass: copy residues that pass the filter
+    var idx: usize = 0;
+    for (residues) |res| {
+        if (!res.complete) continue;
+
+        const key = SeenKey{
+            .chain_id = res.chain_id,
+            .chain_id_len = res.chain_id_len,
+            .seq_id = res.seq_id,
+        };
+        const result = try seen.getOrPut(key);
+        if (!result.found_existing) {
+            filtered[idx] = res;
+            idx += 1;
+        }
+    }
+
+    return filtered;
+}
 
 fn findResidue(residues: []const Residue, chain_id: []const u8, seq_id: i32) ?usize {
     for (residues, 0..) |res, i| {
