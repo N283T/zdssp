@@ -231,21 +231,48 @@ def print_comparison(
     # Create lookup by file name
     mkdssp_by_file = {r.file: r for r in mkdssp_results}
 
+    speedups: list[float] = []
+    total_zig_ms = 0.0
+    total_mkdssp_ms = 0.0
+
     for zig in zig_results:
         mkdssp = mkdssp_by_file.get(zig.file)
         if not mkdssp:
+            print(
+                f"Warning: No mkdssp result for {zig.file}, skipping",
+                file=sys.stderr,
+            )
             continue
 
         zig_ms = zig.mean_timing().calc_total_ms
         mkdssp_ms = mkdssp.mean_timing().calc_total_ms
-        speedup = mkdssp_ms / zig_ms if zig_ms > 0 else 0.0
+
+        if zig_ms > 0:
+            speedup = mkdssp_ms / zig_ms
+            speedups.append(speedup)
+            total_zig_ms += zig_ms
+            total_mkdssp_ms += mkdssp_ms
+            speedup_str = f"{speedup:.2f}x"
+        else:
+            speedup_str = "N/A"
 
         print(
             f"{zig.file:<25} {zig.residues:>8} {zig_ms:>10.2f} "
-            f"{mkdssp_ms:>10.2f} {speedup:>9.2f}x"
+            f"{mkdssp_ms:>10.2f} {speedup_str:>10}"
         )
 
     print("-" * 80)
+
+    # Print summary
+    if speedups:
+        avg_speedup = mean(speedups)
+        overall_speedup = total_mkdssp_ms / total_zig_ms if total_zig_ms > 0 else 0.0
+        print(
+            f"{'Average':<25} {'-':>8} {total_zig_ms:>10.2f} "
+            f"{total_mkdssp_ms:>10.2f} {overall_speedup:>9.2f}x"
+        )
+        print(f"  (geometric mean speedup: {avg_speedup:.2f}x)")
+
     print()
 
 
@@ -299,6 +326,55 @@ def write_csv(results: list[BenchmarkResult], output_path: Path) -> None:
     print(f"Results written to {output_path}")
 
 
+def write_comparison_csv(
+    zig_results: list[BenchmarkResult],
+    mkdssp_results: list[BenchmarkResult],
+    output_path: Path,
+) -> None:
+    """Write comparison results to CSV."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fieldnames = [
+        "file",
+        "residues",
+        "iterations",
+        "zig_calc_ms",
+        "zig_stdev_ms",
+        "mkdssp_calc_ms",
+        "mkdssp_stdev_ms",
+        "speedup",
+    ]
+
+    mkdssp_by_file = {r.file: r for r in mkdssp_results}
+
+    with open(output_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for zig in zig_results:
+            mkdssp = mkdssp_by_file.get(zig.file)
+            if not mkdssp:
+                continue
+
+            zig_ms = zig.mean_timing().calc_total_ms
+            mkdssp_ms = mkdssp.mean_timing().calc_total_ms
+            speedup = mkdssp_ms / zig_ms if zig_ms > 0 else 0.0
+
+            writer.writerow(
+                {
+                    "file": zig.file,
+                    "residues": zig.residues,
+                    "iterations": zig.iterations,
+                    "zig_calc_ms": f"{zig_ms:.3f}",
+                    "zig_stdev_ms": f"{zig.stdev_calc_total():.3f}",
+                    "mkdssp_calc_ms": f"{mkdssp_ms:.3f}",
+                    "mkdssp_stdev_ms": f"{mkdssp.stdev_calc_total():.3f}",
+                    "speedup": f"{speedup:.3f}",
+                }
+            )
+
+    print(f"Comparison results written to {output_path}")
+
+
 def find_mkdssp_binary() -> Path | None:
     """Find mkdssp binary in external directory."""
     script_dir = Path(__file__).parent.parent
@@ -349,6 +425,11 @@ def main() -> int:
         "--mkdssp",
         type=Path,
         help="Path to mkdssp binary (default: external/dssp-bench/build/mkdssp)",
+    )
+    parser.add_argument(
+        "--output-comparison",
+        type=Path,
+        help="Output CSV file for comparison results (requires --compare-mkdssp)",
     )
 
     args = parser.parse_args()
@@ -442,6 +523,8 @@ def main() -> int:
 
     if zig_results and mkdssp_results:
         print_comparison(zig_results, mkdssp_results)
+        if args.output_comparison:
+            write_comparison_csv(zig_results, mkdssp_results, args.output_comparison)
 
     return 0
 
