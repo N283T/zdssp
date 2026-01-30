@@ -1,32 +1,45 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["gemmi>=0.6.0"]
+# dependencies = ["gemmi>=0.6.0", "rich>=13.0", "typer>=0.9"]
 # ///
-"""Generate benchmark JSON files from PDB/mmCIF structures.
+"""Generate benchmark JSON files from mmCIF structures.
 
 Converts protein structures to the minimal JSON format required by dssp-zig,
 excluding file I/O overhead from benchmark measurements.
 
 Usage:
-    ./generate_json.py 1crn.cif -o inputs/1crn.json.gz
-    ./generate_json.py structures/*.cif -o inputs/
-    ./generate_json.py structures/*.cif -o inputs/ -j 8  # parallel
-    ./generate_json.py /mmCIF/ -o inputs/ -j 0 --format cif  # use CifWalk
+    # Process single file
+    ./generate_json.py structure.cif output.json.gz
+
+    # Process directory (recursive, parallel with CifWalk)
+    ./generate_json.py /mmCIF/ outputs/ --workers 8
 """
 
 from __future__ import annotations
 
-import argparse
 import gzip
 import json
-import os
-import sys
+import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import gemmi
+import typer
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.table import Table
+
+console = Console()
+app = typer.Typer(help=__doc__)
 
 
 def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
@@ -160,6 +173,8 @@ def process_file(
     # Write output
     json_str = json.dumps(data, separators=(",", ":"))
 
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
     if compress:
         if not output_path.suffix == ".gz":
             output_path = output_path.with_suffix(output_path.suffix + ".gz")
@@ -202,12 +217,11 @@ def process_file_wrapper(
         return (input_path, str(e))
 
 
-def collect_input_files(paths: list[Path], fmt: str | None = None) -> list[Path]:
-    """Collect input files from paths, expanding directories.
+def collect_input_files(paths: list[Path]) -> list[Path]:
+    """Collect CIF files from paths, expanding directories with CifWalk.
 
     Args:
         paths: List of file or directory paths
-        fmt: File format filter ("cif", "pdb", or None for auto)
 
     Returns:
         List of input files
@@ -216,172 +230,148 @@ def collect_input_files(paths: list[Path], fmt: str | None = None) -> list[Path]
 
     for path in paths:
         if path.is_dir():
-            if fmt == "cif":
-                # Use gemmi.CifWalk for faster CIF directory traversal
-                for cif_path in gemmi.CifWalk(str(path)):
-                    files.append(Path(cif_path))
-            elif fmt == "pdb":
-                # Find PDB files
-                files.extend(path.rglob("*.pdb"))
-                files.extend(path.rglob("*.pdb.gz"))
-                files.extend(path.rglob("*.ent"))
-                files.extend(path.rglob("*.ent.gz"))
-            else:
-                # Auto: find all supported formats
-                files.extend(path.rglob("*.cif"))
-                files.extend(path.rglob("*.cif.gz"))
-                files.extend(path.rglob("*.pdb"))
-                files.extend(path.rglob("*.pdb.gz"))
-                files.extend(path.rglob("*.ent"))
-                files.extend(path.rglob("*.ent.gz"))
+            # Use gemmi.CifWalk for fast CIF directory traversal (handles .cif.gz too)
+            for cif_path in gemmi.CifWalk(str(path)):
+                files.append(Path(cif_path))
         elif path.exists():
             files.append(path)
         else:
-            print(f"Warning: {path} does not exist, skipping", file=sys.stderr)
+            console.print(f"[yellow]Warning: {path} does not exist, skipping[/yellow]")
 
-    return sorted(set(files))  # Remove duplicates and sort
+    return files
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate benchmark JSON from PDB/mmCIF files"
-    )
-    parser.add_argument(
-        "inputs",
-        nargs="+",
-        type=Path,
-        help="Input PDB/mmCIF files or directories",
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        default=Path("inputs"),
-        help="Output file or directory (default: inputs/)",
-    )
-    parser.add_argument(
-        "--no-compress", action="store_true", help="Don't gzip compress output"
-    )
-    parser.add_argument(
-        "-f",
-        "--format",
-        choices=["cif", "pdb", "auto"],
-        default="auto",
-        help="Input format: cif (uses fast CifWalk), pdb, or auto (default: auto)",
-    )
-    parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
-    parser.add_argument(
-        "-j",
-        "--jobs",
-        type=int,
-        default=1,
-        help="Number of parallel jobs (default: 1, use 0 for all CPUs)",
-    )
+def get_base_stem(path: Path) -> str:
+    """Get the base filename stem, handling .cif.gz compression."""
+    stem = path.stem
+    if stem.endswith(".cif"):
+        stem = Path(stem).stem
+    return stem
 
-    args = parser.parse_args()
 
-    # Determine number of workers
-    n_jobs = args.jobs
-    if n_jobs == 0:
-        n_jobs = os.cpu_count() or 1
-    elif n_jobs < 0:
-        n_jobs = max(1, (os.cpu_count() or 1) + n_jobs)
+@app.command()
+def generate(
+    input_path: Annotated[
+        Path,
+        typer.Argument(help="Input CIF file or directory"),
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Argument(help="Output file or directory"),
+    ],
+    workers: Annotated[
+        int,
+        typer.Option(
+            "--workers",
+            "-w",
+            help="Number of parallel workers (0 = all CPUs)",
+        ),
+    ] = 0,
+    no_compress: Annotated[
+        bool,
+        typer.Option("--no-compress", help="Don't gzip compress output"),
+    ] = False,
+) -> None:
+    """Generate benchmark JSON from mmCIF files."""
+    if not input_path.exists():
+        console.print(f"[red]Error: Path not found: {input_path}[/red]")
+        raise typer.Exit(1)
 
-    # Collect all input files (expand directories)
-    fmt = args.format if args.format != "auto" else None
-    input_files = collect_input_files(args.inputs, fmt)
+    # Single file mode
+    if input_path.is_file():
+        stem = get_base_stem(input_path)
+        if output_path.is_dir():
+            out_file = output_path / f"{stem}.json"
+        else:
+            out_file = output_path
 
-    if not input_files:
-        print("No valid input files found", file=sys.stderr)
-        return 1
+        try:
+            stats = process_file(input_path, out_file, compress=not no_compress)
+            console.print(
+                f"[green]Generated {out_file.name}[/green] "
+                f"({stats['residues']} residues, {stats['size_bytes']:,} bytes)"
+            )
+        except Exception as e:
+            console.print(f"[red]Error: {e}[/red]")
+            raise typer.Exit(1) from None
+        return
 
-    print(f"Found {len(input_files)} input files")
+    # Directory mode (uses CifWalk for fast traversal)
+    console.print(f"[bold]Scanning {input_path}...[/bold]")
+    input_files = collect_input_files([input_path])
+    console.print(f"Found [cyan]{len(input_files):,}[/cyan] CIF files\n")
 
-    # Determine if output is directory or file
-    output_is_dir = args.output.is_dir() or len(input_files) > 1
+    if len(input_files) == 0:
+        console.print("[yellow]No files found[/yellow]")
+        return
 
-    if output_is_dir:
-        args.output.mkdir(parents=True, exist_ok=True)
+    output_path.mkdir(parents=True, exist_ok=True)
 
     # Build list of tasks
     tasks: list[tuple[Path, Path, bool]] = []
-    for input_path in input_files:
-        # Handle .gz extension for stem
-        stem = input_path.stem
-        if stem.endswith((".cif", ".pdb", ".ent")):
-            stem = Path(stem).stem
+    for file_path in input_files:
+        stem = get_base_stem(file_path)
+        out_file = output_path / f"{stem}.json"
+        tasks.append((file_path, out_file, not no_compress))
 
-        if output_is_dir:
-            out_name = stem + ".json"
-            output_path = args.output / out_name
-        else:
-            output_path = args.output
+    # Determine worker count
+    if workers <= 0:
+        workers = max(1, mp.cpu_count() - 1)
 
-        tasks.append((input_path, output_path, not args.no_compress))
+    console.print(f"Processing with [cyan]{workers}[/cyan] workers...\n")
 
+    # Process files
     stats_list: list[dict[str, Any]] = []
     errors: list[tuple[Path, str]] = []
 
-    # Process files
-    if n_jobs == 1:
-        # Sequential processing
-        for i, task in enumerate(tasks, 1):
-            result = process_file_wrapper(task)
-            if isinstance(result, dict):
-                stats_list.append(result)
-                if args.verbose:
-                    print(
-                        f"[{i}/{len(tasks)}] {result['name']}: "
-                        f"{result['residues']} residues"
-                    )
-            else:
-                errors.append(result)
-                print(f"Error processing {result[0]}: {result[1]}", file=sys.stderr)
-    else:
-        # Parallel processing
-        print(f"Processing {len(tasks)} files with {n_jobs} workers...")
-        with ProcessPoolExecutor(max_workers=n_jobs) as executor:
-            futures = {
-                executor.submit(process_file_wrapper, task): task for task in tasks
-            }
-            completed = 0
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Processing", total=len(tasks))
+
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(process_file_wrapper, t): t for t in tasks}
+
             for future in as_completed(futures):
-                completed += 1
                 result = future.result()
+                progress.advance(task)
+
                 if isinstance(result, dict):
                     stats_list.append(result)
-                    if args.verbose:
-                        print(
-                            f"[{completed}/{len(tasks)}] {result['name']}: "
-                            f"{result['residues']} residues"
-                        )
-                    elif completed % 100 == 0 or completed == len(tasks):
-                        print(
-                            f"Progress: {completed}/{len(tasks)} files processed",
-                            end="\r",
-                        )
                 else:
                     errors.append(result)
-                    print(f"Error processing {result[0]}: {result[1]}", file=sys.stderr)
 
-        print()  # Clear progress line
+    # Summary table
+    console.print()
+    table = Table(title="Summary")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", justify="right")
 
-    # Report errors
+    table.add_row("Processed", f"{len(stats_list):,}")
     if errors:
-        print(f"\n{len(errors)} files failed to process", file=sys.stderr)
+        table.add_row("Errors", f"[red]{len(errors):,}[/red]")
+    total_residues = sum(s["residues"] for s in stats_list)
+    total_size = sum(s["size_bytes"] for s in stats_list)
+    table.add_row("Total residues", f"{total_residues:,}")
+    table.add_row("Total size", f"{total_size / 1024 / 1024:.1f} MB")
 
-    # Summary
-    if stats_list:
-        total_residues = sum(s["residues"] for s in stats_list)
-        total_size = sum(s["size_bytes"] for s in stats_list)
-        print(
-            f"\nProcessed {len(stats_list)} files: "
-            f"{total_residues} total residues, "
-            f"{total_size:,} bytes"
-        )
+    console.print(table)
 
-    return 0 if not errors else 1
+    if errors:
+        console.print(f"\n[red]{len(errors)} files failed:[/red]")
+        for path, error in errors[:5]:
+            console.print(f"  - {path.name}: {error}")
+        if len(errors) > 5:
+            console.print(f"  ... and {len(errors) - 5} more")
+        raise typer.Exit(1)
+
+    console.print(f"\n[green]Done![/green] Output saved to: {output_path}")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    app()
