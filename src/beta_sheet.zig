@@ -83,10 +83,6 @@ const Bridge = struct {
         return if (self.j_indices.items.len > 0) self.j_indices.items[self.j_indices.items.len - 1] else 0;
     }
 
-    fn getChainId(self: *const Bridge) []const u8 {
-        return self.chain_id[0..self.chain_id_len];
-    }
-
     /// Comparison for sorting: chain_id first, then iBegin()
     fn lessThan(_: void, a: Bridge, b: Bridge) bool {
         const a_chain = a.chain_id[0..a.chain_id_len];
@@ -299,16 +295,24 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         const ss: StructureType = if (is_ladder) .strand else .beta_bridge;
 
         // Assign beta partners for i-side (only actual indices get partners)
+        // For parallel: i[k] pairs with j[k]
+        // For antiparallel: i[k] pairs with j[len-1-k] (reverse order, dssp.cpp:1086)
+        const j_len = bridge.j_indices.items.len;
         for (bridge.i_indices.items, 0..) |idx, k| {
+            const j_partner: ?u32 = if (j_len > k) blk: {
+                const j_idx = if (bridge.bridge_type == .parallel) k else j_len - 1 - k;
+                break :blk bridge.j_indices.items[j_idx];
+            } else null;
+
             if (residues[idx].beta_partner[0].residue_index == null) {
                 residues[idx].beta_partner[0] = .{
-                    .residue_index = if (bridge.j_indices.items.len > k) bridge.j_indices.items[k] else null,
+                    .residue_index = j_partner,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
             } else {
                 residues[idx].beta_partner[1] = .{
-                    .residue_index = if (bridge.j_indices.items.len > k) bridge.j_indices.items[k] else null,
+                    .residue_index = j_partner,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
@@ -327,16 +331,24 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
         }
 
         // Assign beta partners for j-side (only actual indices get partners)
+        // For parallel: j[k] pairs with i[k]
+        // For antiparallel: j[k] pairs with i[len-1-k] (reverse order, dssp.cpp:1090)
+        const i_len = bridge.i_indices.items.len;
         for (bridge.j_indices.items, 0..) |jdx, k| {
+            const i_partner: ?u32 = if (i_len > k) blk: {
+                const i_idx = if (bridge.bridge_type == .parallel) k else i_len - 1 - k;
+                break :blk bridge.i_indices.items[i_idx];
+            } else null;
+
             if (residues[jdx].beta_partner[0].residue_index == null) {
                 residues[jdx].beta_partner[0] = .{
-                    .residue_index = if (bridge.i_indices.items.len > k) bridge.i_indices.items[k] else null,
+                    .residue_index = i_partner,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
             } else {
                 residues[jdx].beta_partner[1] = .{
-                    .residue_index = if (bridge.i_indices.items.len > k) bridge.i_indices.items[k] else null,
+                    .residue_index = i_partner,
                     .ladder = bridge.ladder,
                     .parallel = bridge.bridge_type == .parallel,
                 };
