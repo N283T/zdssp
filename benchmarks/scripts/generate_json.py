@@ -8,6 +8,7 @@ Usage:
     python generate_json.py 1crn.cif -o inputs/1crn.json.gz
     python generate_json.py structures/*.cif -o inputs/
     python generate_json.py structures/*.cif -o inputs/ -j 8  # parallel
+    python generate_json.py /mmCIF/ -o inputs/ -j 0 --format cif  # use CifWalk
 """
 
 from __future__ import annotations
@@ -197,11 +198,56 @@ def process_file_wrapper(
         return (input_path, str(e))
 
 
+def collect_input_files(paths: list[Path], fmt: str | None = None) -> list[Path]:
+    """Collect input files from paths, expanding directories.
+
+    Args:
+        paths: List of file or directory paths
+        fmt: File format filter ("cif", "pdb", or None for auto)
+
+    Returns:
+        List of input files
+    """
+    files: list[Path] = []
+
+    for path in paths:
+        if path.is_dir():
+            if fmt == "cif":
+                # Use gemmi.CifWalk for faster CIF directory traversal
+                for cif_path in gemmi.CifWalk(str(path)):
+                    files.append(Path(cif_path))
+            elif fmt == "pdb":
+                # Find PDB files
+                files.extend(path.rglob("*.pdb"))
+                files.extend(path.rglob("*.pdb.gz"))
+                files.extend(path.rglob("*.ent"))
+                files.extend(path.rglob("*.ent.gz"))
+            else:
+                # Auto: find all supported formats
+                files.extend(path.rglob("*.cif"))
+                files.extend(path.rglob("*.cif.gz"))
+                files.extend(path.rglob("*.pdb"))
+                files.extend(path.rglob("*.pdb.gz"))
+                files.extend(path.rglob("*.ent"))
+                files.extend(path.rglob("*.ent.gz"))
+        elif path.exists():
+            files.append(path)
+        else:
+            print(f"Warning: {path} does not exist, skipping", file=sys.stderr)
+
+    return sorted(set(files))  # Remove duplicates and sort
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Generate benchmark JSON from PDB/mmCIF files"
     )
-    parser.add_argument("inputs", nargs="+", type=Path, help="Input PDB/mmCIF files")
+    parser.add_argument(
+        "inputs",
+        nargs="+",
+        type=Path,
+        help="Input PDB/mmCIF files or directories",
+    )
     parser.add_argument(
         "-o",
         "--output",
@@ -211,6 +257,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--no-compress", action="store_true", help="Don't gzip compress output"
+    )
+    parser.add_argument(
+        "-f",
+        "--format",
+        choices=["cif", "pdb", "auto"],
+        default="auto",
+        help="Input format: cif (uses fast CifWalk), pdb, or auto (default: auto)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
     parser.add_argument(
@@ -230,30 +283,37 @@ def main() -> int:
     elif n_jobs < 0:
         n_jobs = max(1, (os.cpu_count() or 1) + n_jobs)
 
+    # Collect all input files (expand directories)
+    fmt = args.format if args.format != "auto" else None
+    input_files = collect_input_files(args.inputs, fmt)
+
+    if not input_files:
+        print("No valid input files found", file=sys.stderr)
+        return 1
+
+    print(f"Found {len(input_files)} input files")
+
     # Determine if output is directory or file
-    output_is_dir = args.output.is_dir() or len(args.inputs) > 1
+    output_is_dir = args.output.is_dir() or len(input_files) > 1
 
     if output_is_dir:
         args.output.mkdir(parents=True, exist_ok=True)
 
     # Build list of tasks
     tasks: list[tuple[Path, Path, bool]] = []
-    for input_path in args.inputs:
-        if not input_path.exists():
-            print(f"Warning: {input_path} does not exist, skipping", file=sys.stderr)
-            continue
+    for input_path in input_files:
+        # Handle .gz extension for stem
+        stem = input_path.stem
+        if stem.endswith((".cif", ".pdb", ".ent")):
+            stem = Path(stem).stem
 
         if output_is_dir:
-            out_name = input_path.stem + ".json"
+            out_name = stem + ".json"
             output_path = args.output / out_name
         else:
             output_path = args.output
 
         tasks.append((input_path, output_path, not args.no_compress))
-
-    if not tasks:
-        print("No valid input files", file=sys.stderr)
-        return 1
 
     stats_list: list[dict[str, Any]] = []
     errors: list[tuple[Path, str]] = []
