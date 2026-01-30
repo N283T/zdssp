@@ -7,6 +7,7 @@ excluding file I/O overhead from benchmark measurements.
 Usage:
     python generate_json.py 1crn.cif -o inputs/1crn.json.gz
     python generate_json.py structures/*.cif -o inputs/
+    python generate_json.py structures/*.cif -o inputs/ -j 8  # parallel
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -176,6 +179,24 @@ def process_file(
     }
 
 
+def process_file_wrapper(
+    args: tuple[Path, Path, bool],
+) -> dict[str, Any] | tuple[Path, str]:
+    """Wrapper for process_file for use with ProcessPoolExecutor.
+
+    Args:
+        args: Tuple of (input_path, output_path, compress)
+
+    Returns:
+        Statistics dictionary on success, or (input_path, error_msg) on failure
+    """
+    input_path, output_path, compress = args
+    try:
+        return process_file(input_path, output_path, compress=compress)
+    except Exception as e:
+        return (input_path, str(e))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Generate benchmark JSON from PDB/mmCIF files"
@@ -192,8 +213,22 @@ def main() -> int:
         "--no-compress", action="store_true", help="Don't gzip compress output"
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=1,
+        help="Number of parallel jobs (default: 1, use 0 for all CPUs)",
+    )
 
     args = parser.parse_args()
+
+    # Determine number of workers
+    n_jobs = args.jobs
+    if n_jobs == 0:
+        n_jobs = os.cpu_count() or 1
+    elif n_jobs < 0:
+        n_jobs = max(1, (os.cpu_count() or 1) + n_jobs)
 
     # Determine if output is directory or file
     output_is_dir = args.output.is_dir() or len(args.inputs) > 1
@@ -201,8 +236,8 @@ def main() -> int:
     if output_is_dir:
         args.output.mkdir(parents=True, exist_ok=True)
 
-    stats_list = []
-
+    # Build list of tasks
+    tasks: list[tuple[Path, Path, bool]] = []
     for input_path in args.inputs:
         if not input_path.exists():
             print(f"Warning: {input_path} does not exist, skipping", file=sys.stderr)
@@ -214,20 +249,62 @@ def main() -> int:
         else:
             output_path = args.output
 
-        try:
-            stats = process_file(input_path, output_path, compress=not args.no_compress)
-            stats_list.append(stats)
+        tasks.append((input_path, output_path, not args.no_compress))
 
-            if args.verbose:
-                print(
-                    f"{stats['name']}: {stats['residues']} residues, "
-                    f"{stats['complete']} complete, "
-                    f"{stats['ss_bonds']} SS-bonds, "
-                    f"{stats['size_bytes']} bytes"
-                )
-        except Exception as e:
-            print(f"Error processing {input_path}: {e}", file=sys.stderr)
-            continue
+    if not tasks:
+        print("No valid input files", file=sys.stderr)
+        return 1
+
+    stats_list: list[dict[str, Any]] = []
+    errors: list[tuple[Path, str]] = []
+
+    # Process files
+    if n_jobs == 1:
+        # Sequential processing
+        for i, task in enumerate(tasks, 1):
+            result = process_file_wrapper(task)
+            if isinstance(result, dict):
+                stats_list.append(result)
+                if args.verbose:
+                    print(
+                        f"[{i}/{len(tasks)}] {result['name']}: "
+                        f"{result['residues']} residues"
+                    )
+            else:
+                errors.append(result)
+                print(f"Error processing {result[0]}: {result[1]}", file=sys.stderr)
+    else:
+        # Parallel processing
+        print(f"Processing {len(tasks)} files with {n_jobs} workers...")
+        with ProcessPoolExecutor(max_workers=n_jobs) as executor:
+            futures = {
+                executor.submit(process_file_wrapper, task): task for task in tasks
+            }
+            completed = 0
+            for future in as_completed(futures):
+                completed += 1
+                result = future.result()
+                if isinstance(result, dict):
+                    stats_list.append(result)
+                    if args.verbose:
+                        print(
+                            f"[{completed}/{len(tasks)}] {result['name']}: "
+                            f"{result['residues']} residues"
+                        )
+                    elif completed % 100 == 0 or completed == len(tasks):
+                        print(
+                            f"Progress: {completed}/{len(tasks)} files processed",
+                            end="\r",
+                        )
+                else:
+                    errors.append(result)
+                    print(f"Error processing {result[0]}: {result[1]}", file=sys.stderr)
+
+        print()  # Clear progress line
+
+    # Report errors
+    if errors:
+        print(f"\n{len(errors)} files failed to process", file=sys.stderr)
 
     # Summary
     if stats_list:
@@ -239,7 +316,7 @@ def main() -> int:
             f"{total_size:,} bytes"
         )
 
-    return 0
+    return 0 if not errors else 1
 
 
 if __name__ == "__main__":
