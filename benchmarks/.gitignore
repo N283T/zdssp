@@ -18,3 +18,5 @@ results/*
 inputs/*.json
 inputs/*.json.gz
 !inputs/.gitkeep
+.coverage
+uv.lock

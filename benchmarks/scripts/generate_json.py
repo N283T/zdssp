@@ -1,14 +1,18 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["gemmi>=0.6.0"]
+# ///
 """Generate benchmark JSON files from PDB/mmCIF structures.
 
 Converts protein structures to the minimal JSON format required by dssp-zig,
 excluding file I/O overhead from benchmark measurements.
 
 Usage:
-    python generate_json.py 1crn.cif -o inputs/1crn.json.gz
-    python generate_json.py structures/*.cif -o inputs/
-    python generate_json.py structures/*.cif -o inputs/ -j 8  # parallel
-    python generate_json.py /mmCIF/ -o inputs/ -j 0 --format cif  # use CifWalk
+    ./generate_json.py 1crn.cif -o inputs/1crn.json.gz
+    ./generate_json.py structures/*.cif -o inputs/
+    ./generate_json.py structures/*.cif -o inputs/ -j 8  # parallel
+    ./generate_json.py /mmCIF/ -o inputs/ -j 0 --format cif  # use CifWalk
 """
 
 from __future__ import annotations
