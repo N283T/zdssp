@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -12,9 +11,10 @@ from scripts.run import (
     BenchmarkResult,
     TimingResult,
     find_mkdssp_binary,
+    get_binary_path,
+    parse_threads,
     parse_timing_json,
     parse_timing_json_mkdssp,
-    write_comparison_csv,
 )
 
 
@@ -136,6 +136,51 @@ class TestParseTimingJsonMkdssp:
         assert result is None
 
 
+class TestParseThreads:
+    """Tests for parse_threads function."""
+
+    def test_parse_single_number(self) -> None:
+        """Test parsing a single number."""
+        assert parse_threads("4") == [4]
+
+    def test_parse_range(self) -> None:
+        """Test parsing a range like '1-5'."""
+        assert parse_threads("1-5") == [1, 2, 3, 4, 5]
+
+    def test_parse_comma_separated(self) -> None:
+        """Test parsing comma-separated values."""
+        assert parse_threads("1,4,8") == [1, 4, 8]
+
+    def test_parse_mixed(self) -> None:
+        """Test parsing mixed format."""
+        assert parse_threads("1-3,8,10-12") == [1, 2, 3, 8, 10, 11, 12]
+
+    def test_parse_deduplicates(self) -> None:
+        """Test that duplicates are removed."""
+        assert parse_threads("1,1,2,2-3") == [1, 2, 3]
+
+
+class TestGetBinaryPath:
+    """Tests for get_binary_path function."""
+
+    def test_zig_path(self) -> None:
+        """Test getting zig binary path."""
+        path = get_binary_path("zig")
+        assert path.name == "dssp_zig"
+        assert "zig-out" in str(path)
+
+    def test_mkdssp_path(self) -> None:
+        """Test getting mkdssp binary path."""
+        path = get_binary_path("mkdssp")
+        assert path.name == "mkdssp"
+        assert "dssp-bench" in str(path)
+
+    def test_unknown_tool_raises(self) -> None:
+        """Test that unknown tool raises ValueError."""
+        with pytest.raises(ValueError, match="Unknown tool"):
+            get_binary_path("unknown")
+
+
 class TestFindMkdsspBinary:
     """Tests for find_mkdssp_binary function."""
 
@@ -144,79 +189,6 @@ class TestFindMkdsspBinary:
         result = find_mkdssp_binary()
         # Can't assert exact value since it depends on environment
         assert result is None or isinstance(result, Path)
-
-
-class TestWriteComparisonCsv:
-    """Tests for write_comparison_csv function."""
-
-    def test_write_comparison(self) -> None:
-        zig_results = [
-            BenchmarkResult(
-                file="test.json",
-                residues=100,
-                iterations=5,
-                timings=[TimingResult(residues=100, calc_total_ms=1.0)],
-            ),
-        ]
-        mkdssp_results = [
-            BenchmarkResult(
-                file="test.json",
-                residues=100,
-                iterations=5,
-                timings=[TimingResult(residues=100, calc_total_ms=2.0)],
-            ),
-        ]
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            output_path = Path(f.name)
-
-        try:
-            write_comparison_csv(zig_results, mkdssp_results, output_path)
-
-            content = output_path.read_text()
-            assert "test.json" in content
-            assert "1.000" in content  # zig_calc_ms
-            assert "2.000" in content  # mkdssp_calc_ms
-            assert "speedup" in content
-        finally:
-            output_path.unlink(missing_ok=True)
-
-    def test_skip_missing_mkdssp_result(self) -> None:
-        zig_results = [
-            BenchmarkResult(
-                file="test1.json",
-                residues=100,
-                iterations=5,
-                timings=[TimingResult(residues=100, calc_total_ms=1.0)],
-            ),
-            BenchmarkResult(
-                file="test2.json",
-                residues=200,
-                iterations=5,
-                timings=[TimingResult(residues=200, calc_total_ms=2.0)],
-            ),
-        ]
-        mkdssp_results = [
-            BenchmarkResult(
-                file="test1.json",
-                residues=100,
-                iterations=5,
-                timings=[TimingResult(residues=100, calc_total_ms=2.0)],
-            ),
-            # test2.json is missing
-        ]
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            output_path = Path(f.name)
-
-        try:
-            write_comparison_csv(zig_results, mkdssp_results, output_path)
-
-            content = output_path.read_text()
-            assert "test1.json" in content
-            assert "test2.json" not in content  # Should be skipped
-        finally:
-            output_path.unlink(missing_ok=True)
 
 
 class TestTimingResult:
@@ -288,3 +260,10 @@ class TestBenchmarkResult:
         )
         # stdev of [4, 5, 6] = 1.0
         assert result.stdev_calc_total() == pytest.approx(1.0)
+
+    def test_threads_field(self) -> None:
+        """Test threads field on BenchmarkResult."""
+        result = BenchmarkResult(
+            file="test.json", residues=100, iterations=5, threads=4
+        )
+        assert result.threads == 4
