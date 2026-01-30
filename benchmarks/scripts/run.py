@@ -1,11 +1,14 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# ///
 """Run DSSP benchmarks on JSON input files.
 
 Measures pure calculation time by parsing timing output from dssp_zig --timing.
 
 Usage:
-    python run.py inputs/*.json.gz
-    python run.py inputs/*.json.gz --iterations 10 --output results/bench.csv
+    ./run.py inputs/*.json.gz
+    ./run.py inputs/*.json.gz --iterations 10 --output results/bench.csv
 """
 
 from __future__ import annotations
