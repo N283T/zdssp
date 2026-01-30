@@ -5,6 +5,8 @@ test_data/
 plans/archive/
 
 # Benchmark data (large, generated)
-benchmarks/inputs/
+benchmarks/inputs/*.json
+benchmarks/inputs/*.json.gz
+benchmarks/inputs/index.json
 benchmarks/results/
 benchmarks/samples/
