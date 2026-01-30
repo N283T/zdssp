@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import gzip
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,11 +34,23 @@ console = Console()
 
 
 def count_residues(json_path: Path) -> int | None:
-    """Count residues in a structure JSON file."""
+    """Count residues in a structure JSON file.
+
+    Supports both plain .json and compressed .json.gz files.
+    Uses residue_count field if available, otherwise counts residues array.
+    """
     try:
-        data = json.loads(json_path.read_text())
+        if json_path.suffix == ".gz":
+            with gzip.open(json_path, "rt", encoding="utf-8") as f:
+                data = json.load(f)
+        else:
+            data = json.loads(json_path.read_text())
+
+        # Use residue_count field if available (faster for large files)
+        if "residue_count" in data:
+            return data["residue_count"]
         return len(data.get("residues", []))
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, OSError, gzip.BadGzipFile):
         return None
 
 
@@ -61,8 +74,8 @@ def main(
         console.print(f"[red]Error:[/red] Not a directory: {input_dir}")
         raise typer.Exit(1)
 
-    # Find all JSON files
-    json_files = list(input_dir.glob("*.json"))
+    # Find all JSON files (both plain and gzipped)
+    json_files = list(input_dir.glob("*.json")) + list(input_dir.glob("*.json.gz"))
 
     # Exclude index.json if it exists
     json_files = [f for f in json_files if f.name != "index.json"]

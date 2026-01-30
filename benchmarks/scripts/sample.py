@@ -135,7 +135,7 @@ def stratified_sample(
             # Proportional sampling
             if non_rare_total > 0:
                 proportion = len(bin_ids) / non_rare_total
-                sample_count = int(remaining_target * proportion)
+                sample_count = round(remaining_target * proportion)
                 # Ensure we don't sample more than available
                 sample_count = min(sample_count, len(bin_ids))
                 sampled_ids = rng.sample(bin_ids, sample_count)
