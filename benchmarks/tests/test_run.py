@@ -1,0 +1,273 @@
+"""Tests for benchmark runner functions."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from scripts.run import (
+    BenchmarkResult,
+    TimingResult,
+    find_mkdssp_binary,
+    parse_timing,
+    parse_timing_mkdssp,
+    parse_timing_zig,
+    write_comparison_csv,
+)
+
+
+class TestParseTimingZig:
+    """Tests for parse_timing_zig function."""
+
+    def test_parse_valid_output(self) -> None:
+        stderr = (
+            "TIMING: residues=46 parse_ms=0.123 chain_breaks_ms=0.001 "
+            "hydrogen_ms=0.002 geometry_ms=0.003 near_pairs_ms=0.004 "
+            "hbond_ms=0.005 beta_sheet_ms=0.006 helix_ms=0.007 "
+            "pp_helix_ms=0.008 accessibility_ms=0.009 calc_total_ms=0.045"
+        )
+        result = parse_timing_zig(stderr)
+
+        assert result is not None
+        assert result.residues == 46
+        assert result.parse_ms == pytest.approx(0.123)
+        assert result.chain_breaks_ms == pytest.approx(0.001)
+        assert result.hydrogen_ms == pytest.approx(0.002)
+        assert result.geometry_ms == pytest.approx(0.003)
+        assert result.near_pairs_ms == pytest.approx(0.004)
+        assert result.hbond_ms == pytest.approx(0.005)
+        assert result.beta_sheet_ms == pytest.approx(0.006)
+        assert result.helix_ms == pytest.approx(0.007)
+        assert result.pp_helix_ms == pytest.approx(0.008)
+        assert result.accessibility_ms == pytest.approx(0.009)
+        assert result.calc_total_ms == pytest.approx(0.045)
+
+    def test_parse_with_extra_output(self) -> None:
+        stderr = (
+            "Some other output\n"
+            "TIMING: residues=100 parse_ms=1.0 chain_breaks_ms=0.1 "
+            "hydrogen_ms=0.2 geometry_ms=0.3 near_pairs_ms=0.4 "
+            "hbond_ms=0.5 beta_sheet_ms=0.6 helix_ms=0.7 "
+            "pp_helix_ms=0.8 accessibility_ms=0.9 calc_total_ms=4.5\n"
+            "More output"
+        )
+        result = parse_timing_zig(stderr)
+
+        assert result is not None
+        assert result.residues == 100
+        assert result.calc_total_ms == pytest.approx(4.5)
+
+    def test_parse_invalid_output(self) -> None:
+        result = parse_timing_zig("no timing info here")
+        assert result is None
+
+    def test_parse_empty_string(self) -> None:
+        result = parse_timing_zig("")
+        assert result is None
+
+
+class TestParseTimingMkdssp:
+    """Tests for parse_timing_mkdssp function."""
+
+    def test_parse_valid_output(self) -> None:
+        stderr = "TIMING: residues=100 parse_ms=1.234 calc_total_ms=5.678"
+        result = parse_timing_mkdssp(stderr)
+
+        assert result is not None
+        assert result.residues == 100
+        assert result.parse_ms == pytest.approx(1.234)
+        assert result.calc_total_ms == pytest.approx(5.678)
+        # mkdssp doesn't provide step breakdown
+        assert result.chain_breaks_ms == 0.0
+        assert result.accessibility_ms == 0.0
+
+    def test_parse_with_extra_output(self) -> None:
+        stderr = (
+            "Loading file...\nTIMING: residues=500 parse_ms=10.5 calc_total_ms=25.3\n"
+        )
+        result = parse_timing_mkdssp(stderr)
+
+        assert result is not None
+        assert result.residues == 500
+        assert result.calc_total_ms == pytest.approx(25.3)
+
+    def test_parse_invalid_output(self) -> None:
+        result = parse_timing_mkdssp("no timing info")
+        assert result is None
+
+
+class TestParseTiming:
+    """Tests for unified parse_timing function."""
+
+    def test_dispatch_to_zig(self) -> None:
+        stderr = (
+            "TIMING: residues=46 parse_ms=0.1 chain_breaks_ms=0.0 "
+            "hydrogen_ms=0.0 geometry_ms=0.0 near_pairs_ms=0.0 "
+            "hbond_ms=0.0 beta_sheet_ms=0.0 helix_ms=0.0 "
+            "pp_helix_ms=0.0 accessibility_ms=0.0 calc_total_ms=0.1"
+        )
+        result = parse_timing(stderr, is_mkdssp=False)
+        assert result is not None
+        assert result.residues == 46
+
+    def test_dispatch_to_mkdssp(self) -> None:
+        stderr = "TIMING: residues=100 parse_ms=1.0 calc_total_ms=5.0"
+        result = parse_timing(stderr, is_mkdssp=True)
+        assert result is not None
+        assert result.residues == 100
+
+
+class TestFindMkdsspBinary:
+    """Tests for find_mkdssp_binary function."""
+
+    def test_returns_none_when_not_found(self) -> None:
+        # This should return None since dssp-bench isn't cloned
+        result = find_mkdssp_binary()
+        # Can't assert exact value since it depends on environment
+        assert result is None or isinstance(result, Path)
+
+
+class TestWriteComparisonCsv:
+    """Tests for write_comparison_csv function."""
+
+    def test_write_comparison(self) -> None:
+        zig_results = [
+            BenchmarkResult(
+                file="test.json",
+                residues=100,
+                iterations=5,
+                timings=[TimingResult(residues=100, calc_total_ms=1.0)],
+            ),
+        ]
+        mkdssp_results = [
+            BenchmarkResult(
+                file="test.json",
+                residues=100,
+                iterations=5,
+                timings=[TimingResult(residues=100, calc_total_ms=2.0)],
+            ),
+        ]
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+            output_path = Path(f.name)
+
+        try:
+            write_comparison_csv(zig_results, mkdssp_results, output_path)
+
+            content = output_path.read_text()
+            assert "test.json" in content
+            assert "1.000" in content  # zig_calc_ms
+            assert "2.000" in content  # mkdssp_calc_ms
+            assert "speedup" in content
+        finally:
+            output_path.unlink(missing_ok=True)
+
+    def test_skip_missing_mkdssp_result(self) -> None:
+        zig_results = [
+            BenchmarkResult(
+                file="test1.json",
+                residues=100,
+                iterations=5,
+                timings=[TimingResult(residues=100, calc_total_ms=1.0)],
+            ),
+            BenchmarkResult(
+                file="test2.json",
+                residues=200,
+                iterations=5,
+                timings=[TimingResult(residues=200, calc_total_ms=2.0)],
+            ),
+        ]
+        mkdssp_results = [
+            BenchmarkResult(
+                file="test1.json",
+                residues=100,
+                iterations=5,
+                timings=[TimingResult(residues=100, calc_total_ms=2.0)],
+            ),
+            # test2.json is missing
+        ]
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+            output_path = Path(f.name)
+
+        try:
+            write_comparison_csv(zig_results, mkdssp_results, output_path)
+
+            content = output_path.read_text()
+            assert "test1.json" in content
+            assert "test2.json" not in content  # Should be skipped
+        finally:
+            output_path.unlink(missing_ok=True)
+
+
+class TestTimingResult:
+    """Tests for TimingResult dataclass."""
+
+    def test_total_ms_property(self) -> None:
+        result = TimingResult(parse_ms=1.5, calc_total_ms=3.5)
+        assert result.total_ms == pytest.approx(5.0)
+
+    def test_default_values(self) -> None:
+        result = TimingResult()
+        assert result.residues == 0
+        assert result.parse_ms == 0.0
+        assert result.calc_total_ms == 0.0
+
+
+class TestBenchmarkResult:
+    """Tests for BenchmarkResult dataclass."""
+
+    def test_mean_timing_empty(self) -> None:
+        result = BenchmarkResult(file="test.json", residues=0, iterations=0)
+        mean = result.mean_timing()
+        assert mean.calc_total_ms == 0.0
+
+    def test_mean_timing_single(self) -> None:
+        result = BenchmarkResult(
+            file="test.json",
+            residues=100,
+            iterations=1,
+            timings=[TimingResult(calc_total_ms=5.0, accessibility_ms=2.0)],
+        )
+        mean = result.mean_timing()
+        assert mean.calc_total_ms == pytest.approx(5.0)
+        assert mean.accessibility_ms == pytest.approx(2.0)
+
+    def test_mean_timing_multiple(self) -> None:
+        result = BenchmarkResult(
+            file="test.json",
+            residues=100,
+            iterations=3,
+            timings=[
+                TimingResult(calc_total_ms=4.0),
+                TimingResult(calc_total_ms=5.0),
+                TimingResult(calc_total_ms=6.0),
+            ],
+        )
+        mean = result.mean_timing()
+        assert mean.calc_total_ms == pytest.approx(5.0)
+
+    def test_stdev_calc_total_single(self) -> None:
+        result = BenchmarkResult(
+            file="test.json",
+            residues=100,
+            iterations=1,
+            timings=[TimingResult(calc_total_ms=5.0)],
+        )
+        assert result.stdev_calc_total() == 0.0
+
+    def test_stdev_calc_total_multiple(self) -> None:
+        result = BenchmarkResult(
+            file="test.json",
+            residues=100,
+            iterations=3,
+            timings=[
+                TimingResult(calc_total_ms=4.0),
+                TimingResult(calc_total_ms=5.0),
+                TimingResult(calc_total_ms=6.0),
+            ],
+        )
+        # stdev of [4, 5, 6] = 1.0
+        assert result.stdev_calc_total() == pytest.approx(1.0)
