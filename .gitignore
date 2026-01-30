@@ -3,3 +3,8 @@ zig-out/
 vendor/
 test_data/
 plans/archive/
+
+# Benchmark data (large, generated)
+benchmarks/inputs/
+benchmarks/results/
+benchmarks/samples/
