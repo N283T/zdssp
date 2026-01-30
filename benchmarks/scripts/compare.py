@@ -24,11 +24,10 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -303,14 +302,17 @@ def compare(
     if errors > 0:
         table.add_row("Errors", f"[red]{errors:,}[/red]")
     table.add_row("Total residues", f"{total_residues:,}")
-    table.add_row("SS match rate", f"{total_ss_matches / total_residues * 100:.2f}%")
+    ss_rate = total_ss_matches / total_residues * 100 if total_residues > 0 else 0.0
+    table.add_row("SS match rate", f"{ss_rate:.2f}%")
 
     console.print(table)
 
     # Show files with differences
     diff_results = [r for r in results if not r.is_perfect and not r.error]
     if diff_results:
-        console.print(f"\n[yellow]{len(diff_results)} files with SS differences:[/yellow]")
+        console.print(
+            f"\n[yellow]{len(diff_results)} files with SS differences:[/yellow]"
+        )
         for r in diff_results[:20]:
             console.print(
                 f"  {r.file}: {r.ss_match_rate:.1f}% "
