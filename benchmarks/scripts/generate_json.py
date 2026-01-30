@@ -79,7 +79,7 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
 
     # Process first model only
     if not structure:
-        return {"residues": residues}
+        return {"residue_count": 0, "residues": residues}
 
     model = structure[0]
     for chain in model:
@@ -98,7 +98,7 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
             if res_dict is not None:
                 residues.append(res_dict)
 
-    result: dict[str, Any] = {"residues": residues}
+    result: dict[str, Any] = {"residue_count": len(residues), "residues": residues}
     if ss_bonds:
         result["ss_bonds"] = ss_bonds
 
@@ -153,7 +153,7 @@ def residue_to_dict(residue: gemmi.Residue, chain_id: str) -> dict[str, Any] | N
 
 def process_file(
     input_path: Path, output_path: Path, *, compress: bool = True
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """Process a single structure file.
 
     Args:
@@ -162,13 +162,18 @@ def process_file(
         compress: Whether to gzip compress the output
 
     Returns:
-        Statistics dictionary
+        Statistics dictionary, or None if no residues (file not written)
     """
     # Read structure
     structure = gemmi.read_structure(str(input_path))
 
     # Convert to dict
     data = structure_to_dict(structure)
+
+    # Skip structures with no residues
+    n_residues = len(data["residues"])
+    if n_residues == 0:
+        return None
 
     # Write output
     json_str = json.dumps(data, separators=(",", ":"))
@@ -185,7 +190,6 @@ def process_file(
             f.write(json_str)
 
     # Collect statistics
-    n_residues = len(data["residues"])
     n_ss_bonds = len(data.get("ss_bonds", []))
     complete_residues = sum(1 for r in data["residues"] if len(r.get("atoms", {})) == 4)
     file_size = output_path.stat().st_size
@@ -201,14 +205,15 @@ def process_file(
 
 def process_file_wrapper(
     args: tuple[Path, Path, bool],
-) -> dict[str, Any] | tuple[Path, str]:
+) -> dict[str, Any] | None | tuple[Path, str]:
     """Wrapper for process_file for use with ProcessPoolExecutor.
 
     Args:
         args: Tuple of (input_path, output_path, compress)
 
     Returns:
-        Statistics dictionary on success, or (input_path, error_msg) on failure
+        Statistics dictionary on success, None if skipped (no residues),
+        or (input_path, error_msg) on failure
     """
     input_path, output_path, compress = args
     try:
@@ -271,6 +276,10 @@ def generate(
         bool,
         typer.Option("--no-compress", help="Don't gzip compress output"),
     ] = False,
+    index: Annotated[
+        bool,
+        typer.Option("--index", "-i", help="Generate index.json with residue counts"),
+    ] = False,
 ) -> None:
     """Generate benchmark JSON from mmCIF files."""
     if not input_path.exists():
@@ -287,10 +296,15 @@ def generate(
 
         try:
             stats = process_file(input_path, out_file, compress=not no_compress)
-            console.print(
-                f"[green]Generated {out_file.name}[/green] "
-                f"({stats['residues']} residues, {stats['size_bytes']:,} bytes)"
-            )
+            if stats is None:
+                console.print(
+                    f"[yellow]Skipped {input_path.name}[/yellow] (no residues)"
+                )
+            else:
+                console.print(
+                    f"[green]Generated {out_file.name}[/green] "
+                    f"({stats['residues']} residues, {stats['size_bytes']:,} bytes)"
+                )
         except Exception as e:
             console.print(f"[red]Error: {e}[/red]")
             raise typer.Exit(1) from None
@@ -323,6 +337,7 @@ def generate(
     # Process files
     stats_list: list[dict[str, Any]] = []
     errors: list[tuple[Path, str]] = []
+    skipped = 0
 
     with Progress(
         SpinnerColumn(),
@@ -341,7 +356,9 @@ def generate(
                 result = future.result()
                 progress.advance(task)
 
-                if isinstance(result, dict):
+                if result is None:
+                    skipped += 1
+                elif isinstance(result, dict):
                     stats_list.append(result)
                 else:
                     errors.append(result)
@@ -353,6 +370,8 @@ def generate(
     table.add_column("Value", justify="right")
 
     table.add_row("Processed", f"{len(stats_list):,}")
+    if skipped:
+        table.add_row("Skipped (no residues)", f"[yellow]{skipped:,}[/yellow]")
     if errors:
         table.add_row("Errors", f"[red]{len(errors):,}[/red]")
     total_residues = sum(s["residues"] for s in stats_list)
@@ -369,6 +388,22 @@ def generate(
         if len(errors) > 5:
             console.print(f"  ... and {len(errors) - 5} more")
         raise typer.Exit(1)
+
+    # Generate index.json if requested
+    if index:
+        from datetime import datetime, timezone
+
+        index_path = output_path / "index.json"
+        entries = {s["name"]: s["residues"] for s in stats_list}
+        index_data = {
+            "version": 1,
+            "created": datetime.now(timezone.utc).isoformat(),
+            "source": str(input_path),
+            "total": len(entries),
+            "entries": entries,
+        }
+        index_path.write_text(json.dumps(index_data, indent=2))
+        console.print(f"\n[green]Index saved:[/green] {index_path}")
 
     console.print(f"\n[green]Done![/green] Output saved to: {output_path}")
 

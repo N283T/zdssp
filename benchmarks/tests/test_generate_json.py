@@ -144,4 +144,4 @@ class TestStructureToDictEmpty:
         mock_structure.connections = []
 
         result = structure_to_dict(mock_structure)
-        assert result == {"residues": []}
+        assert result == {"residue_count": 0, "residues": []}
