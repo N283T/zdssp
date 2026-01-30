@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
+# dependencies = ["rich>=13.0", "typer>=0.9"]
 # ///
 """Run DSSP benchmarks on JSON input files.
 
@@ -8,20 +9,35 @@ Measures pure calculation time by parsing timing output from dssp_zig --timing.
 
 Usage:
     ./run.py inputs/*.json.gz
-    ./run.py inputs/*.json.gz --iterations 10 --output results/bench.csv
+    ./run.py inputs/ --iterations 10 --output results/bench.csv
+    ./run.py inputs/ --compare-mkdssp
 """
 
 from __future__ import annotations
 
-import argparse
 import csv
 import re
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from math import exp, fsum, log
 from pathlib import Path
 from statistics import mean, stdev
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
+from rich.table import Table
+
+console = Console()
+app = typer.Typer(help=__doc__)
 
 
 @dataclass
@@ -192,45 +208,57 @@ def run_benchmark(
     return result
 
 
-def print_results(results: list[BenchmarkResult], *, title: str = "DSSP-Zig") -> None:
+def collect_input_files(paths: list[Path]) -> list[Path]:
+    """Collect input files from paths, expanding directories."""
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files.extend(path.glob("*.json.gz"))
+            files.extend(path.glob("*.json"))
+        elif path.exists():
+            files.append(path)
+        else:
+            console.print(f"[yellow]Warning: {path} does not exist, skipping[/yellow]")
+    return sorted(set(files))
+
+
+def print_results_table(
+    results: list[BenchmarkResult], *, title: str = "DSSP-Zig"
+) -> None:
     """Print benchmark results in a formatted table."""
-    print()
-    print("=" * 80)
-    print(f"  {title} Benchmark Results")
-    print("=" * 80)
-    print()
-    print(
-        f"{'File':<25} {'Residues':>8} {'Calc(ms)':>10} {'StdDev':>8} "
-        f"{'Parse':>8} {'Access':>8} {'Other':>8}"
-    )
-    print("-" * 80)
+    table = Table(title=f"{title} Benchmark Results")
+    table.add_column("File", style="cyan")
+    table.add_column("Residues", justify="right")
+    table.add_column("Calc(ms)", justify="right")
+    table.add_column("StdDev", justify="right")
+    table.add_column("Parse", justify="right")
+    table.add_column("Access", justify="right")
 
     for r in results:
         m = r.mean_timing()
-        other_ms = m.calc_total_ms - m.accessibility_ms
-        print(
-            f"{r.file:<25} {r.residues:>8} {m.calc_total_ms:>10.2f} "
-            f"{r.stdev_calc_total():>8.2f} {m.parse_ms:>8.2f} "
-            f"{m.accessibility_ms:>8.2f} {other_ms:>8.2f}"
+        table.add_row(
+            r.file,
+            str(r.residues),
+            f"{m.calc_total_ms:.2f}",
+            f"{r.stdev_calc_total():.2f}",
+            f"{m.parse_ms:.2f}",
+            f"{m.accessibility_ms:.2f}",
         )
 
-    print("-" * 80)
-    print()
+    console.print()
+    console.print(table)
 
 
-def print_comparison(
+def print_comparison_table(
     zig_results: list[BenchmarkResult], mkdssp_results: list[BenchmarkResult]
 ) -> None:
     """Print comparison between dssp_zig and mkdssp."""
-    print()
-    print("=" * 80)
-    print("  Comparison: dssp_zig vs mkdssp (C++)")
-    print("=" * 80)
-    print()
-    print(
-        f"{'File':<25} {'Residues':>8} {'Zig(ms)':>10} {'C++(ms)':>10} {'Speedup':>10}"
-    )
-    print("-" * 80)
+    table = Table(title="Comparison: dssp_zig vs mkdssp (C++)")
+    table.add_column("File", style="cyan")
+    table.add_column("Residues", justify="right")
+    table.add_column("Zig(ms)", justify="right")
+    table.add_column("C++(ms)", justify="right")
+    table.add_column("Speedup", justify="right", style="green")
 
     # Create lookup by file name
     mkdssp_by_file = {r.file: r for r in mkdssp_results}
@@ -242,9 +270,8 @@ def print_comparison(
     for zig in zig_results:
         mkdssp = mkdssp_by_file.get(zig.file)
         if not mkdssp:
-            print(
-                f"Warning: No mkdssp result for {zig.file}, skipping",
-                file=sys.stderr,
+            console.print(
+                f"[yellow]Warning: No mkdssp result for {zig.file}, skipping[/yellow]"
             )
             continue
 
@@ -260,25 +287,29 @@ def print_comparison(
         else:
             speedup_str = "N/A"
 
-        print(
-            f"{zig.file:<25} {zig.residues:>8} {zig_ms:>10.2f} "
-            f"{mkdssp_ms:>10.2f} {speedup_str:>10}"
+        table.add_row(
+            zig.file,
+            str(zig.residues),
+            f"{zig_ms:.2f}",
+            f"{mkdssp_ms:.2f}",
+            speedup_str,
         )
 
-    print("-" * 80)
+    console.print()
+    console.print(table)
 
     # Print summary
     if speedups:
         # Geometric mean is appropriate for speedup ratios
         geometric_mean = exp(fsum(log(s) for s in speedups) / len(speedups))
         overall_speedup = total_mkdssp_ms / total_zig_ms if total_zig_ms > 0 else 0.0
-        print(
-            f"{'Average':<25} {'-':>8} {total_zig_ms:>10.2f} "
-            f"{total_mkdssp_ms:>10.2f} {overall_speedup:>9.2f}x"
+        console.print()
+        console.print(
+            f"[bold]Overall:[/bold] {total_zig_ms:.2f}ms (Zig) vs "
+            f"{total_mkdssp_ms:.2f}ms (C++) = "
+            f"[green]{overall_speedup:.2f}x[/green] speedup"
         )
-        print(f"  (geometric mean speedup: {geometric_mean:.2f}x)")
-
-    print()
+        console.print(f"[dim]Geometric mean speedup: {geometric_mean:.2f}x[/dim]")
 
 
 def write_csv(results: list[BenchmarkResult], output_path: Path) -> None:
@@ -328,7 +359,7 @@ def write_csv(results: list[BenchmarkResult], output_path: Path) -> None:
                 }
             )
 
-    print(f"Results written to {output_path}")
+    console.print(f"[green]Results written to {output_path}[/green]")
 
 
 def write_comparison_csv(
@@ -377,7 +408,7 @@ def write_comparison_csv(
                 }
             )
 
-    print(f"Comparison results written to {output_path}")
+    console.print(f"[green]Comparison results written to {output_path}[/green]")
 
 
 def find_mkdssp_binary() -> Path | None:
@@ -393,62 +424,51 @@ def find_mkdssp_binary() -> Path | None:
     return None
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Run DSSP benchmarks")
-    parser.add_argument("inputs", nargs="+", type=Path, help="Input JSON files")
-    parser.add_argument(
-        "--dssp",
-        type=Path,
-        default=Path("zig-out/bin/dssp_zig"),
-        help="Path to dssp_zig binary (default: zig-out/bin/dssp_zig)",
-    )
-    parser.add_argument(
-        "-n",
-        "--iterations",
-        type=int,
-        default=5,
-        help="Number of iterations per file (default: 5)",
-    )
-    parser.add_argument(
-        "--warmup",
-        type=int,
-        default=1,
-        help="Number of warmup iterations (default: 1)",
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="Output CSV file for results",
-    )
-    parser.add_argument(
-        "--compare-mkdssp",
-        action="store_true",
-        help="Also run mkdssp (C++) for comparison",
-    )
-    parser.add_argument(
-        "--mkdssp",
-        type=Path,
-        help="Path to mkdssp binary (default: external/dssp-bench/build/mkdssp)",
-    )
-    parser.add_argument(
-        "--output-comparison",
-        type=Path,
-        help="Output CSV file for comparison results (requires --compare-mkdssp)",
-    )
-
-    args = parser.parse_args()
-
+@app.command()
+def benchmark(
+    inputs: Annotated[
+        list[Path],
+        typer.Argument(help="Input JSON files or directories"),
+    ],
+    dssp: Annotated[
+        Path,
+        typer.Option("--dssp", "-d", help="Path to dssp_zig binary"),
+    ] = Path("zig-out/bin/dssp_zig"),
+    iterations: Annotated[
+        int,
+        typer.Option("--iterations", "-n", help="Number of iterations per file"),
+    ] = 5,
+    warmup: Annotated[
+        int,
+        typer.Option("--warmup", help="Number of warmup iterations"),
+    ] = 1,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output CSV file for results"),
+    ] = None,
+    compare_mkdssp: Annotated[
+        bool,
+        typer.Option("--compare-mkdssp", help="Also run mkdssp (C++) for comparison"),
+    ] = False,
+    mkdssp: Annotated[
+        Path | None,
+        typer.Option("--mkdssp", help="Path to mkdssp binary"),
+    ] = None,
+    output_comparison: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-comparison", help="Output CSV file for comparison results"
+        ),
+    ] = None,
+) -> None:
+    """Run DSSP benchmarks on JSON input files."""
     # Validate argument combinations
-    if args.output_comparison and not args.compare_mkdssp:
-        print(
-            "Error: --output-comparison requires --compare-mkdssp",
-            file=sys.stderr,
-        )
-        return 1
+    if output_comparison and not compare_mkdssp:
+        console.print("[red]Error: --output-comparison requires --compare-mkdssp[/red]")
+        raise typer.Exit(1)
 
     # Resolve dssp_zig path relative to project root
-    dssp_path = args.dssp
+    dssp_path = dssp
     if not dssp_path.is_absolute():
         # Try relative to script location first
         script_dir = Path(__file__).parent.parent.parent
@@ -457,90 +477,110 @@ def main() -> int:
             dssp_path = candidate
 
     if not dssp_path.exists():
-        print(f"Error: dssp_zig not found at {dssp_path}", file=sys.stderr)
-        print("Build with: zig build", file=sys.stderr)
-        return 1
+        console.print(f"[red]Error: dssp_zig not found at {dssp_path}[/red]")
+        console.print("[dim]Build with: zig build[/dim]")
+        raise typer.Exit(1)
 
     # Find mkdssp if comparison requested
     mkdssp_path = None
-    if args.compare_mkdssp:
-        mkdssp_path = args.mkdssp or find_mkdssp_binary()
+    if compare_mkdssp:
+        mkdssp_path = mkdssp or find_mkdssp_binary()
         if not mkdssp_path or not mkdssp_path.exists():
-            print(
-                "Warning: mkdssp not found. Build with:",
-                file=sys.stderr,
+            console.print("[yellow]Warning: mkdssp not found. Build with:[/yellow]")
+            console.print(
+                "[dim]  cd benchmarks/external && "
+                "git clone https://github.com/N283T/dssp-bench.git[/dim]"
             )
-            print(
-                "  cd benchmarks/external && git clone https://github.com/N283T/dssp-bench.git",
-                file=sys.stderr,
-            )
-            print(
-                "  cd dssp-bench && mkdir build && cd build && cmake .. && make -j",
-                file=sys.stderr,
+            console.print(
+                "[dim]  cd dssp-bench && mkdir build && cd build && "
+                "cmake .. && make -j[/dim]"
             )
             mkdssp_path = None
 
-    zig_results = []
-    mkdssp_results = []
+    # Collect input files
+    input_files = collect_input_files(inputs)
+    if not input_files:
+        console.print("[red]Error: No input files found[/red]")
+        raise typer.Exit(1)
 
-    for input_file in args.inputs:
-        if not input_file.exists():
-            print(f"Warning: {input_file} does not exist, skipping", file=sys.stderr)
-            continue
+    console.print(f"Found [cyan]{len(input_files)}[/cyan] input files\n")
 
-        # Run dssp_zig
-        print(f"Benchmarking {input_file.name} (zig)...", end=" ", flush=True)
-        try:
-            result = run_benchmark(
-                dssp_path,
-                input_file,
-                iterations=args.iterations,
-                warmup=args.warmup,
-            )
-            zig_results.append(result)
-            calc_ms = result.mean_timing().calc_total_ms
-            print(f"{result.residues} residues, {calc_ms:.2f}ms")
-        except subprocess.CalledProcessError as e:
-            stderr_msg = e.stderr.decode(errors="replace") if e.stderr else ""
-            print(f"Error: {e}\n{stderr_msg}", file=sys.stderr)
-            continue
+    zig_results: list[BenchmarkResult] = []
+    mkdssp_results: list[BenchmarkResult] = []
 
-        # Run mkdssp if comparison requested
-        if mkdssp_path:
-            print(f"Benchmarking {input_file.name} (C++)...", end=" ", flush=True)
+    # Run benchmarks
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Benchmarking (Zig)", total=len(input_files))
+
+        for input_file in input_files:
             try:
                 result = run_benchmark(
-                    mkdssp_path,
+                    dssp_path,
                     input_file,
-                    iterations=args.iterations,
-                    warmup=args.warmup,
-                    is_mkdssp=True,
+                    iterations=iterations,
+                    warmup=warmup,
                 )
-                mkdssp_results.append(result)
-                print(
-                    f"{result.residues} residues, "
-                    f"{result.mean_timing().calc_total_ms:.2f}ms"
-                )
+                zig_results.append(result)
             except subprocess.CalledProcessError as e:
                 stderr_msg = e.stderr.decode(errors="replace") if e.stderr else ""
-                print(f"Error: {e}\n{stderr_msg}", file=sys.stderr)
-                continue
+                console.print(
+                    f"[red]Error processing {input_file.name}: {stderr_msg}[/red]"
+                )
+            progress.advance(task)
 
+    # Run mkdssp benchmarks if requested
+    if mkdssp_path:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            task = progress.add_task("Benchmarking (C++)", total=len(input_files))
+
+            for input_file in input_files:
+                try:
+                    result = run_benchmark(
+                        mkdssp_path,
+                        input_file,
+                        iterations=iterations,
+                        warmup=warmup,
+                        is_mkdssp=True,
+                    )
+                    mkdssp_results.append(result)
+                except subprocess.CalledProcessError as e:
+                    stderr_msg = e.stderr.decode(errors="replace") if e.stderr else ""
+                    console.print(
+                        f"[red]Error processing {input_file.name} (C++): "
+                        f"{stderr_msg}[/red]"
+                    )
+                progress.advance(task)
+
+    # Print and save results
     if zig_results:
-        print_results(zig_results, title="DSSP-Zig")
-        if args.output:
-            write_csv(zig_results, args.output)
+        print_results_table(zig_results, title="DSSP-Zig")
+        if output:
+            write_csv(zig_results, output)
 
     if mkdssp_results:
-        print_results(mkdssp_results, title="mkdssp (C++)")
+        print_results_table(mkdssp_results, title="mkdssp (C++)")
 
     if zig_results and mkdssp_results:
-        print_comparison(zig_results, mkdssp_results)
-        if args.output_comparison:
-            write_comparison_csv(zig_results, mkdssp_results, args.output_comparison)
+        print_comparison_table(zig_results, mkdssp_results)
+        if output_comparison:
+            write_comparison_csv(zig_results, mkdssp_results, output_comparison)
 
-    return 0
+    console.print("\n[green]Done![/green]")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    app()

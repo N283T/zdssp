@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from scripts.generate_json import (
     collect_input_files,
+    get_base_stem,
     residue_to_dict,
     structure_to_dict,
 )
@@ -29,7 +28,7 @@ class TestCollectInputFiles:
     def test_collect_multiple_files(self, tmp_path: Path) -> None:
         """Test collecting multiple files."""
         file1 = tmp_path / "test1.cif"
-        file2 = tmp_path / "test2.pdb"
+        file2 = tmp_path / "test2.cif"
         file1.touch()
         file2.touch()
 
@@ -38,92 +37,64 @@ class TestCollectInputFiles:
         assert file1 in files
         assert file2 in files
 
-    def test_collect_from_directory_auto(self, tmp_path: Path) -> None:
-        """Test collecting files from directory with auto format."""
-        (tmp_path / "test1.cif").touch()
-        (tmp_path / "test2.pdb").touch()
-        (tmp_path / "test3.ent").touch()
-        (tmp_path / "other.txt").touch()  # Should be ignored
-
-        files = collect_input_files([tmp_path])
-        assert len(files) == 3
-        extensions = {f.suffix for f in files}
-        assert extensions == {".cif", ".pdb", ".ent"}
-
-    def test_collect_from_directory_pdb_only(self, tmp_path: Path) -> None:
-        """Test collecting only PDB files from directory."""
-        (tmp_path / "test1.cif").touch()
-        (tmp_path / "test2.pdb").touch()
-        (tmp_path / "test3.ent").touch()
-
-        files = collect_input_files([tmp_path], fmt="pdb")
-        assert len(files) == 2
-        extensions = {f.suffix for f in files}
-        assert extensions == {".pdb", ".ent"}
-
-    def test_collect_from_directory_cif_with_cifwalk(self, tmp_path: Path) -> None:
-        """Test collecting CIF files using CifWalk."""
+    def test_collect_from_directory_uses_cifwalk(self, tmp_path: Path) -> None:
+        """Test collecting CIF files from directory uses CifWalk."""
         cif_file = tmp_path / "test.cif"
         cif_file.touch()
-        (tmp_path / "test.pdb").touch()
 
         # Mock gemmi.CifWalk to return our test file
         with patch("scripts.generate_json.gemmi.CifWalk") as mock_cifwalk:
             mock_cifwalk.return_value = [str(cif_file)]
-            files = collect_input_files([tmp_path], fmt="cif")
+            files = collect_input_files([tmp_path])
 
         mock_cifwalk.assert_called_once_with(str(tmp_path))
         assert len(files) == 1
         assert files[0] == cif_file
 
-    def test_collect_nested_directory(self, tmp_path: Path) -> None:
-        """Test collecting files from nested directories."""
-        subdir = tmp_path / "subdir"
-        subdir.mkdir()
-        (tmp_path / "test1.cif").touch()
-        (subdir / "test2.cif").touch()
+    def test_collect_from_directory_cifwalk_handles_gz(self, tmp_path: Path) -> None:
+        """Test CifWalk handles .cif.gz files."""
+        cif_file = tmp_path / "test.cif.gz"
+        cif_file.touch()
 
-        files = collect_input_files([tmp_path])
-        assert len(files) == 2
+        with patch("scripts.generate_json.gemmi.CifWalk") as mock_cifwalk:
+            mock_cifwalk.return_value = [str(cif_file)]
+            files = collect_input_files([tmp_path])
 
-    def test_collect_compressed_files(self, tmp_path: Path) -> None:
-        """Test collecting compressed files."""
-        (tmp_path / "test1.cif.gz").touch()
-        (tmp_path / "test2.pdb.gz").touch()
-        (tmp_path / "test3.ent.gz").touch()
+        assert len(files) == 1
+        assert files[0] == cif_file
 
-        files = collect_input_files([tmp_path])
-        assert len(files) == 3
-
-    def test_collect_nonexistent_file_warning(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_collect_nonexistent_file_warning(self, tmp_path: Path) -> None:
         """Test warning for nonexistent files."""
         nonexistent = tmp_path / "nonexistent.cif"
 
-        files = collect_input_files([nonexistent])
+        with patch("scripts.generate_json.console.print") as mock_print:
+            files = collect_input_files([nonexistent])
+
         assert len(files) == 0
+        mock_print.assert_called_once()
+        call_args = str(mock_print.call_args)
+        assert "does not exist" in call_args
 
-        captured = capsys.readouterr()
-        assert "does not exist" in captured.err
 
-    def test_collect_removes_duplicates(self, tmp_path: Path) -> None:
-        """Test that duplicate files are removed."""
-        test_file = tmp_path / "test.cif"
-        test_file.touch()
+class TestGetBaseStem:
+    """Tests for get_base_stem function."""
 
-        files = collect_input_files([test_file, test_file])
-        assert len(files) == 1
+    def test_simple_cif(self) -> None:
+        """Test simple .cif file."""
+        assert get_base_stem(Path("1crn.cif")) == "1crn"
 
-    def test_collect_returns_sorted(self, tmp_path: Path) -> None:
-        """Test that files are returned sorted."""
-        (tmp_path / "c.cif").touch()
-        (tmp_path / "a.cif").touch()
-        (tmp_path / "b.cif").touch()
+    def test_compressed_cif(self) -> None:
+        """Test compressed .cif.gz file."""
+        assert get_base_stem(Path("1crn.cif.gz")) == "1crn"
 
-        files = collect_input_files([tmp_path])
-        names = [f.name for f in files]
-        assert names == sorted(names)
+    def test_json_file(self) -> None:
+        """Test .json file (no double extension handling)."""
+        assert get_base_stem(Path("1crn.json")) == "1crn"
+
+    def test_other_extension(self) -> None:
+        """Test non-cif extension is not stripped."""
+        assert get_base_stem(Path("file.pdb")) == "file"
+        assert get_base_stem(Path("file.pdb.gz")) == "file.pdb"
 
 
 class TestResidueToDictEdgeCases:
