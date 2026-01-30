@@ -281,7 +281,7 @@ def generate(
     if input_path.is_file():
         stem = get_base_stem(input_path)
         if output_path.is_dir():
-            out_file = output_path / f"{stem}.json"
+            out_file = output_path.joinpath(f"{stem}.json")
         else:
             out_file = output_path
 
@@ -311,7 +311,7 @@ def generate(
     tasks: list[tuple[Path, Path, bool]] = []
     for file_path in input_files:
         stem = get_base_stem(file_path)
-        out_file = output_path / f"{stem}.json"
+        out_file = output_path.joinpath(f"{stem}.json")
         tasks.append((file_path, out_file, not no_compress))
 
     # Determine worker count

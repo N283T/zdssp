@@ -11,6 +11,52 @@ const gzip = dssp_zig.gzip;
 /// Maximum file size for reading (100 MB)
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
+/// Write timing data to JSON file for single file mode
+fn writeTimingJson(
+    path: []const u8,
+    n_residues: usize,
+    parse_time_ns: u64,
+    timings: ?dssp.StepTimings,
+) !void {
+    const file = try std.fs.cwd().createFile(path, .{});
+    defer file.close();
+
+    var write_buf: [4096]u8 = undefined;
+    var buffered = file.writer(&write_buf);
+    const writer = &buffered.interface;
+
+    const toMs = struct {
+        fn f(ns: u64) f64 {
+            return @as(f64, @floatFromInt(ns)) / 1_000_000.0;
+        }
+    }.f;
+
+    try writer.writeAll("{");
+    try writer.print("\"residues\":{d}", .{n_residues});
+    try writer.print(",\"parse_ms\":{d:.3}", .{toMs(parse_time_ns)});
+
+    if (timings) |t| {
+        try writer.writeAll(",\"dssp\":{");
+        try writer.print("\"chain_breaks_ms\":{d:.3}", .{toMs(t.chain_breaks_ns)});
+        try writer.print(",\"hydrogen_ms\":{d:.3}", .{toMs(t.hydrogen_ns)});
+        try writer.print(",\"geometry_ms\":{d:.3}", .{toMs(t.geometry_ns)});
+        try writer.print(",\"near_pairs_ms\":{d:.3}", .{toMs(t.near_pairs_ns)});
+        try writer.print(",\"hbond_ms\":{d:.3}", .{toMs(t.hbond_ns)});
+        try writer.print(",\"beta_sheet_ms\":{d:.3}", .{toMs(t.beta_sheet_ns)});
+        try writer.print(",\"helix_ms\":{d:.3}", .{toMs(t.helix_ns)});
+        try writer.print(",\"pp_helix_ms\":{d:.3}", .{toMs(t.pp_helix_ns)});
+        try writer.print(",\"accessibility_ms\":{d:.3}", .{toMs(t.accessibility_ns)});
+        try writer.print(",\"total_ms\":{d:.3}", .{toMs(t.total_ns)});
+        try writer.writeAll("}");
+        try writer.print(",\"total_ms\":{d:.3}", .{toMs(parse_time_ns + t.total_ns)});
+    } else {
+        try writer.print(",\"total_ms\":{d:.3}", .{toMs(parse_time_ns)});
+    }
+
+    try writer.writeAll("}\n");
+    try buffered.interface.flush();
+}
+
 /// Supported input file formats
 const InputFormat = enum {
     json,
@@ -73,6 +119,10 @@ pub fn main() !void {
             config.model_num = std.fmt.parseInt(u32, args[i], 10) catch return fatal("--model must be a positive integer");
         } else if (std.mem.eql(u8, arg, "--timing")) {
             config.show_timing = true;
+        } else if (std.mem.eql(u8, arg, "--timing-json")) {
+            i += 1;
+            if (i >= args.len) return fatal("--timing-json requires a file path");
+            config.timing_json_path = args[i];
         } else if (std.mem.startsWith(u8, arg, "--n-threads=")) {
             const value = arg["--n-threads=".len..];
             config.n_threads = std.fmt.parseInt(usize, value, 10) catch return fatal("--n-threads must be a non-negative integer");
@@ -177,11 +227,12 @@ pub fn main() !void {
     }
 
     // Run DSSP calculation
+    const collect_timing = config.show_timing or config.timing_json_path != null;
     const dssp_config = dssp.DsspConfig{
         .pp_stretch = config.pp_stretch,
         .calculate_accessibility = !config.no_accessibility,
         .n_threads = config.n_threads,
-        .collect_timing = config.show_timing,
+        .collect_timing = collect_timing,
     };
 
     var result = dssp.calculateFromParseResult(allocator, parse_result, dssp_config) catch |err| {
@@ -222,6 +273,19 @@ pub fn main() !void {
                 parse_ms,
             });
         }
+    }
+
+    // Write timing to JSON file if requested
+    if (config.timing_json_path) |timing_path| {
+        writeTimingJson(
+            timing_path,
+            result.statistics.total_residues,
+            parse_time_ns,
+            result.timings,
+        ) catch |err| {
+            std.debug.print("Error writing timing JSON: {}\n", .{err});
+            return fatal("Could not write timing JSON file");
+        };
     }
 
     // Write output
@@ -282,6 +346,7 @@ const CliConfig = struct {
     pp_stretch: u32 = 3,
     model_num: ?u32 = 1,
     show_timing: bool = false,
+    timing_json_path: ?[]const u8 = null, // Write timing data to JSON file
     n_threads: usize = 0, // 0 = auto-detect
     // Batch mode options
     output_dir: ?[]const u8 = null,
@@ -305,6 +370,7 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: Cli
         .model_num = config.model_num,
         .calculate_accessibility = !config.no_accessibility,
         .show_timing = config.show_timing,
+        .timing_json_path = config.timing_json_path,
         .quiet = config.quiet,
         .recursive = config.recursive,
     };
@@ -318,6 +384,14 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: Cli
     // Print summary unless quiet
     if (!config.quiet) {
         result.printSummary(config.show_timing);
+    }
+
+    // Write timing to JSON file if requested
+    if (config.timing_json_path) |timing_path| {
+        batch.writeTimingJson(result, timing_path) catch |err| {
+            std.debug.print("Error writing timing JSON: {}\n", .{err});
+            return fatal("Could not write timing JSON file");
+        };
     }
 
     // Exit with error if any files failed
@@ -346,7 +420,8 @@ fn printUsage() void {
         \\      --no-accessibility Skip surface accessibility calculation
         \\      --pp-stretch N     PP-II helix stretch length: 2 or 3 (default: 3)
         \\      --n-threads N      Number of threads (default: auto-detect, 1 = single-threaded)
-        \\      --timing           Show timing breakdown (parse, dssp, total)
+        \\      --timing           Show timing breakdown to stderr (human-readable)
+        \\      --timing-json FILE Write timing data to JSON file (machine-readable)
         \\  -h, --help             Show this help
         \\
         \\Batch mode options (when input is a directory):

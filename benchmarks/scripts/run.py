@@ -5,7 +5,7 @@
 # ///
 """Run DSSP benchmarks on JSON input files.
 
-Measures pure calculation time by parsing timing output from dssp_zig --timing.
+Measures pure calculation time using dssp_zig --timing-json for machine-readable output.
 
 Usage:
     ./run.py inputs/*.json.gz
@@ -16,8 +16,10 @@ Usage:
 from __future__ import annotations
 
 import csv
+import json
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from math import exp, fsum, log
 from pathlib import Path
@@ -97,24 +99,7 @@ class BenchmarkResult:
         return stdev(t.calc_total_ms for t in self.timings)
 
 
-# dssp_zig outputs detailed per-step timing
-TIMING_PATTERN_ZIG = re.compile(
-    r"TIMING: "
-    r"residues=(\d+) "
-    r"parse_ms=([\d.]+) "
-    r"chain_breaks_ms=([\d.]+) "
-    r"hydrogen_ms=([\d.]+) "
-    r"geometry_ms=([\d.]+) "
-    r"near_pairs_ms=([\d.]+) "
-    r"hbond_ms=([\d.]+) "
-    r"beta_sheet_ms=([\d.]+) "
-    r"helix_ms=([\d.]+) "
-    r"pp_helix_ms=([\d.]+) "
-    r"accessibility_ms=([\d.]+) "
-    r"calc_total_ms=([\d.]+)"
-)
-
-# mkdssp outputs simpler timing (no per-step breakdown)
+# mkdssp outputs simpler timing (no per-step breakdown) - still uses regex
 TIMING_PATTERN_MKDSSP = re.compile(
     r"TIMING: "
     r"residues=(\d+) "
@@ -123,29 +108,33 @@ TIMING_PATTERN_MKDSSP = re.compile(
 )
 
 
-def parse_timing_zig(stderr: str) -> TimingResult | None:
-    """Parse timing output from dssp_zig --timing."""
-    match = TIMING_PATTERN_ZIG.search(stderr)
-    if not match:
+def parse_timing_json(json_path: Path) -> TimingResult | None:
+    """Parse timing output from dssp_zig --timing-json."""
+    try:
+        with open(json_path) as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
         return None
+
+    dssp = data.get("dssp", {})
     return TimingResult(
-        residues=int(match.group(1)),
-        parse_ms=float(match.group(2)),
-        chain_breaks_ms=float(match.group(3)),
-        hydrogen_ms=float(match.group(4)),
-        geometry_ms=float(match.group(5)),
-        near_pairs_ms=float(match.group(6)),
-        hbond_ms=float(match.group(7)),
-        beta_sheet_ms=float(match.group(8)),
-        helix_ms=float(match.group(9)),
-        pp_helix_ms=float(match.group(10)),
-        accessibility_ms=float(match.group(11)),
-        calc_total_ms=float(match.group(12)),
+        residues=data.get("residues", 0),
+        parse_ms=data.get("parse_ms", 0.0),
+        chain_breaks_ms=dssp.get("chain_breaks_ms", 0.0),
+        hydrogen_ms=dssp.get("hydrogen_ms", 0.0),
+        geometry_ms=dssp.get("geometry_ms", 0.0),
+        near_pairs_ms=dssp.get("near_pairs_ms", 0.0),
+        hbond_ms=dssp.get("hbond_ms", 0.0),
+        beta_sheet_ms=dssp.get("beta_sheet_ms", 0.0),
+        helix_ms=dssp.get("helix_ms", 0.0),
+        pp_helix_ms=dssp.get("pp_helix_ms", 0.0),
+        accessibility_ms=dssp.get("accessibility_ms", 0.0),
+        calc_total_ms=dssp.get("total_ms", 0.0),
     )
 
 
 def parse_timing_mkdssp(stderr: str) -> TimingResult | None:
-    """Parse timing output from mkdssp --timing."""
+    """Parse timing output from mkdssp --timing (regex-based)."""
     match = TIMING_PATTERN_MKDSSP.search(stderr)
     if not match:
         return None
@@ -154,13 +143,6 @@ def parse_timing_mkdssp(stderr: str) -> TimingResult | None:
         parse_ms=float(match.group(2)),
         calc_total_ms=float(match.group(3)),
     )
-
-
-def parse_timing(stderr: str, *, is_mkdssp: bool = False) -> TimingResult | None:
-    """Parse timing output from either dssp_zig or mkdssp."""
-    if is_mkdssp:
-        return parse_timing_mkdssp(stderr)
-    return parse_timing_zig(stderr)
 
 
 def run_benchmark(
@@ -178,32 +160,49 @@ def run_benchmark(
         iterations=iterations,
     )
 
-    # Build command - mkdssp uses --output-format dssp instead of positional output
     if is_mkdssp:
+        # mkdssp uses --timing with regex parsing
         cmd = [str(dssp_path), "--timing", "--output-format", "dssp", str(input_file)]
+
+        # Warmup runs
+        for _ in range(warmup):
+            subprocess.run(cmd, capture_output=True, check=True)
+
+        # Timed runs
+        for _ in range(iterations):
+            proc = subprocess.run(cmd, capture_output=True, check=True)
+            timing = parse_timing_mkdssp(proc.stderr.decode(errors="replace"))
+            if timing:
+                result.timings.append(timing)
+                if result.residues == 0:
+                    result.residues = timing.residues
     else:
-        cmd = [str(dssp_path), str(input_file), "--timing"]
+        # dssp_zig uses --timing-json for machine-readable output
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+            timing_path = Path(tf.name)
 
-    # Warmup runs
-    for _ in range(warmup):
-        subprocess.run(
-            cmd,
-            capture_output=True,
-            check=True,
-        )
+        try:
+            cmd = [
+                str(dssp_path),
+                str(input_file),
+                "--timing-json",
+                str(timing_path),
+            ]
 
-    # Timed runs
-    for _ in range(iterations):
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            check=True,
-        )
-        timing = parse_timing(proc.stderr.decode(errors="replace"), is_mkdssp=is_mkdssp)
-        if timing:
-            result.timings.append(timing)
-            if result.residues == 0:
-                result.residues = timing.residues
+            # Warmup runs
+            for _ in range(warmup):
+                subprocess.run(cmd, capture_output=True, check=True)
+
+            # Timed runs
+            for _ in range(iterations):
+                subprocess.run(cmd, capture_output=True, check=True)
+                timing = parse_timing_json(timing_path)
+                if timing:
+                    result.timings.append(timing)
+                    if result.residues == 0:
+                        result.residues = timing.residues
+        finally:
+            timing_path.unlink(missing_ok=True)
 
     return result
 
@@ -415,8 +414,8 @@ def find_mkdssp_binary() -> Path | None:
     """Find mkdssp binary in external directory."""
     script_dir = Path(__file__).parent.parent
     candidates = [
-        script_dir / "external" / "dssp-bench" / "build" / "mkdssp",
-        script_dir / "external" / "dssp-bench" / "mkdssp",
+        script_dir.joinpath("external", "dssp-bench", "build", "mkdssp"),
+        script_dir.joinpath("external", "dssp-bench", "mkdssp"),
     ]
     for candidate in candidates:
         if candidate.exists():
@@ -472,7 +471,7 @@ def benchmark(
     if not dssp_path.is_absolute():
         # Try relative to script location first
         script_dir = Path(__file__).parent.parent.parent
-        candidate = script_dir / dssp_path
+        candidate = script_dir.joinpath(dssp_path)
         if candidate.exists():
             dssp_path = candidate
 
