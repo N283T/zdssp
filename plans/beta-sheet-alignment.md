@@ -74,5 +74,19 @@ if (!residue_mod.noChainBreak(residues, @min(jbi, jbj), @max(jei, jej))) continu
 - compare.py PR: #20
 - mkdssp source: benchmarks/external/dssp-bench/libdssp/src/dssp.cpp
 
+## Results
+
+Tested with 1000 files:
+- 860/884 files with matching residue count have perfect SS match (97.3%)
+- 24 files with minor differences (99%+ match rates)
+- 116 files have residue count mismatch (separate issue)
+
+## Changes Made
+
+1. Added `chain_id` to Bridge struct for sorting
+2. Added bridge sorting before bulge merge (by chain, then i-index)
+3. Added chain break check in bulge merge loop
+4. Fixed SS assignment to fill gaps (all residues from front to back)
+
 ---
-- [ ] **DONE** - Fix implemented and verified
+- [x] **DONE** - Fix implemented and verified
