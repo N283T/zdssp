@@ -447,3 +447,103 @@ test "Statistics - structure counting" {
     stats.structure_counts[Statistics.structureIndex(.alpha_helix)] = 5;
     try std.testing.expectEqual(@as(u32, 5), stats.getCount(.alpha_helix));
 }
+
+test "calculate - filters incomplete residues" {
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 2,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [3.5, 0.0, 0.0],
+        \\        "CA": [5.0, 0.0, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 3,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [7.0, 0.0, 0.0],
+        \\        "CA": [8.5, 0.0, 0.0],
+        \\        "C": [9.5, 0.0, 0.0],
+        \\        "O": [9.5, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    // Second residue is incomplete (missing C, O), should be filtered out
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.total_residues);
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.complete_residues);
+}
+
+test "calculate - deduplicates by chain_id and seq_id" {
+    // Simulates alternate conformations with same seq_id
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "SER",
+        \\      "atoms": {
+        \\        "N": [0.1, 0.0, 0.0],
+        \\        "CA": [1.6, 0.0, 0.0],
+        \\        "C": [2.6, 0.0, 0.0],
+        \\        "O": [2.6, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 2,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [3.5, 0.0, 0.0],
+        \\        "CA": [5.0, 0.0, 0.0],
+        \\        "C": [6.0, 0.0, 0.0],
+        \\        "O": [6.0, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    // Two residues have seq_id=1, only first should be kept
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.total_residues);
+    // First kept residue should be ALA, not SER
+    try std.testing.expect(std.mem.eql(u8, result.residues[0].getCompoundId(), "ALA"));
+}
