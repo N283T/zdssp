@@ -84,8 +84,11 @@ def scan_input_directory(input_dir: Path) -> list[str]:
 
 def load_sample_file(sample_path: Path) -> list[str]:
     """Load sample file and return list of PDB IDs."""
-    with open(sample_path) as f:
-        data = json.load(f)
+    try:
+        with open(sample_path) as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in sample file {sample_path}: {e}") from e
     if "samples" not in data:
         raise ValueError(f"Invalid sample file: missing 'samples' key in {sample_path}")
     return data["samples"]
@@ -593,14 +596,31 @@ def benchmark(
 
     # Resolve input file paths
     input_files: list[Path] = []
+    resolved_pdb_ids: list[str] = []
+    missing_ids: list[str] = []
+
     for pdb_id in pdb_ids:
         file_path = get_input_file_path(input_dir, pdb_id)
         if file_path is not None:
             input_files.append(file_path)
+            resolved_pdb_ids.append(pdb_id)
+        else:
+            missing_ids.append(pdb_id)
+
+    if missing_ids:
+        console.print(
+            f"[yellow]Warning:[/yellow] {len(missing_ids)} PDB IDs not found "
+            "in input directory"
+        )
+        if len(missing_ids) <= 10:
+            console.print(f"[dim]Missing: {', '.join(missing_ids)}[/dim]")
 
     if not input_files:
         console.print("[red]Error:[/red] No input files found")
         raise typer.Exit(1)
+
+    # Use resolved_pdb_ids for config (only structures actually benchmarked)
+    pdb_ids = resolved_pdb_ids
 
     # Setup output directory
     if output_dir is None:
