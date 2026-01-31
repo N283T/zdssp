@@ -19,7 +19,7 @@ Usage:
     ./compare.py benchmarks/inputs/101m.json --verbose
 
     # Compare from pre-saved benchmark outputs (no re-running)
-    ./compare.py --from-cache benchmarks/outputs/
+    ./compare.py --from-cache benchmarks/results/
 """
 
 from __future__ import annotations
@@ -293,7 +293,7 @@ def compare(
         Path | None,
         typer.Option(
             "--from-cache",
-            help="Compare from pre-saved outputs (expects zig/ and mkdssp/ subdirs)",
+            help="Compare from pre-saved outputs (expects {dir}/zig/outputs/)",
         ),
     ] = None,
 ) -> None:
@@ -307,8 +307,8 @@ def compare(
                 "ignoring positional input files"
             )
         # Compare from cached files
-        zig_dir = from_cache / "zig"
-        mkdssp_dir = from_cache / "mkdssp"
+        zig_dir = from_cache / "zig" / "outputs"
+        mkdssp_dir = from_cache / "mkdssp" / "outputs"
 
         if not zig_dir.exists():
             console.print(

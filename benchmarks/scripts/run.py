@@ -459,11 +459,11 @@ def benchmark(
         typer.Option("--output-dir", "-o", help="Output directory for timing results"),
     ] = None,
     save_outputs: Annotated[
-        Path | None,
+        bool,
         typer.Option(
-            "--save-outputs", "-s", help="Save DSSP outputs to this directory"
+            "--save-outputs", "-s", help="Save DSSP outputs to {output-dir}/outputs/"
         ),
-    ] = None,
+    ] = False,
 ) -> None:
     """Run DSSP benchmark for a single tool."""
     # Validate tool
@@ -513,9 +513,11 @@ def benchmark(
         output_dir = Path(__file__).parent.parent / "results" / tool
 
     # Setup DSSP output directory if requested
+    dssp_outputs_dir: Path | None = None
     if save_outputs:
-        save_outputs.mkdir(parents=True, exist_ok=True)
-        console.print(f"[dim]Saving DSSP outputs to: {save_outputs}[/dim]")
+        dssp_outputs_dir = output_dir / "outputs"
+        dssp_outputs_dir.mkdir(parents=True, exist_ok=True)
+        console.print(f"[dim]Saving DSSP outputs to: {dssp_outputs_dir}[/dim]")
         if len(thread_counts) > 1:
             console.print(
                 "[yellow]Note:[/yellow] Output saved only once "
@@ -548,11 +550,11 @@ def benchmark(
 
                 # Calculate output path if saving outputs (only on last thread count)
                 dssp_output_path = None
-                if save_outputs and n_threads == thread_counts[-1]:
+                if dssp_outputs_dir and n_threads == thread_counts[-1]:
                     stem = input_file.stem
                     if stem.endswith(".json"):
                         stem = stem[:-5]  # Remove .json from .json.gz files
-                    dssp_output_path = save_outputs / f"{stem}.dssp.json"
+                    dssp_output_path = dssp_outputs_dir / f"{stem}.dssp.json"
 
                 try:
                     result = run_benchmark(
