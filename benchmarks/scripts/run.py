@@ -47,7 +47,6 @@ from typing import Annotated
 import typer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
-from rich.table import Table
 
 app = typer.Typer(help=__doc__)
 console = Console()
@@ -369,29 +368,28 @@ def run_benchmark(
     return result
 
 
-def print_results_table(results: list[BenchmarkResult], *, title: str) -> None:
-    """Print benchmark results in a formatted table."""
-    table = Table(title=f"{title} Benchmark Results")
-    table.add_column("File", style="cyan")
-    table.add_column("Residues", justify="right")
-    table.add_column("Threads", justify="right")
-    table.add_column("Calc(ms)", justify="right")
-    table.add_column("StdDev", justify="right")
-    table.add_column("Parse", justify="right")
+def print_summary(results: list[BenchmarkResult], *, title: str) -> None:
+    """Print benchmark summary statistics."""
+    if not results:
+        return
 
-    for r in results:
-        m = r.mean_timing()
-        table.add_row(
-            r.file,
-            str(r.residues),
-            str(r.threads),
-            f"{m.calc_total_ms:.2f}",
-            f"{r.stdev_calc_total():.2f}",
-            f"{m.parse_ms:.2f}",
-        )
+    # Aggregate statistics
+    calc_times = [r.mean_timing().calc_total_ms for r in results]
+    parse_times = [r.mean_timing().parse_ms for r in results]
+    total_residues = sum(r.residues for r in results)
+    threads_used = sorted({r.threads for r in results})
 
     console.print()
-    console.print(table)
+    console.print(f"[bold]{title} Summary[/bold]")
+    console.print(f"  Structures: {len(results):,}")
+    console.print(f"  Threads: {threads_used}")
+    console.print(f"  Total residues: {total_residues:,}")
+    console.print()
+    console.print(
+        f"  Calc time (ms): mean={mean(calc_times):.2f}, "
+        f"min={min(calc_times):.2f}, max={max(calc_times):.2f}"
+    )
+    console.print(f"  Parse time (ms): mean={mean(parse_times):.2f}")
 
 
 def write_results(
@@ -694,7 +692,7 @@ def benchmark(
 
     # Print and save results
     if all_results:
-        print_results_table(all_results, title=tool.upper())
+        print_summary(all_results, title=tool.upper())
         write_results(
             all_results,
             output_dir,
