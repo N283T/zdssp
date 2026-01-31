@@ -217,6 +217,7 @@ def run_zig(
     input_file: Path,
     timing_path: Path,
     n_threads: int = 1,
+    output_path: Path | None = None,
 ) -> TimingResult | None:
     """Run dssp_zig benchmark. Returns TimingResult or None on failure."""
     binary = get_binary_path("zig")
@@ -230,6 +231,8 @@ def run_zig(
         str(timing_path),
         f"--n-threads={n_threads}",
     ]
+    if output_path:
+        cmd.extend(["-f", "json", "-o", str(output_path)])
 
     subprocess.run(cmd, capture_output=True, check=True)
     return parse_timing_json(timing_path)
@@ -238,6 +241,7 @@ def run_zig(
 def run_mkdssp(
     input_file: Path,
     timing_path: Path,
+    output_path: Path | None = None,
 ) -> TimingResult | None:
     """Run mkdssp benchmark. Returns TimingResult or None on failure.
 
@@ -252,9 +256,13 @@ def run_mkdssp(
         "--timing-json",
         str(timing_path),
         "--output-format",
-        "dssp",
+        "json" if output_path else "dssp",
         str(input_file),
     ]
+    # mkdssp uses positional argument for output file:
+    # mkdssp [options] input-file [output-file]
+    if output_path:
+        cmd.append(str(output_path))
 
     subprocess.run(cmd, capture_output=True, check=True)
     return parse_timing_json_mkdssp(timing_path)
@@ -266,6 +274,7 @@ def run_benchmark(
     iterations: int = 5,
     warmup: int = 1,
     n_threads: int = 1,
+    output_path: Path | None = None,
 ) -> BenchmarkResult:
     """Run benchmark on a single input file."""
     result = BenchmarkResult(
@@ -286,12 +295,13 @@ def run_benchmark(
             else:
                 run_mkdssp(input_file, timing_path)
 
-        # Timed runs
-        for _ in range(iterations):
+        # Timed runs (save output only on last iteration if requested)
+        for i in range(iterations):
+            save_output = output_path if (i == iterations - 1) else None
             if tool == "zig":
-                timing = run_zig(input_file, timing_path, n_threads)
+                timing = run_zig(input_file, timing_path, n_threads, save_output)
             else:
-                timing = run_mkdssp(input_file, timing_path)
+                timing = run_mkdssp(input_file, timing_path, save_output)
 
             if timing:
                 result.timings.append(timing)
@@ -446,8 +456,14 @@ def benchmark(
     ] = 1,
     output_dir: Annotated[
         Path | None,
-        typer.Option("--output-dir", "-o", help="Output directory"),
+        typer.Option("--output-dir", "-o", help="Output directory for timing results"),
     ] = None,
+    save_outputs: Annotated[
+        bool,
+        typer.Option(
+            "--save-outputs", "-s", help="Save DSSP outputs to {output-dir}/outputs/"
+        ),
+    ] = False,
 ) -> None:
     """Run DSSP benchmark for a single tool."""
     # Validate tool
@@ -496,6 +512,18 @@ def benchmark(
     if output_dir is None:
         output_dir = Path(__file__).parent.parent / "results" / tool
 
+    # Setup DSSP output directory if requested
+    dssp_outputs_dir: Path | None = None
+    if save_outputs:
+        dssp_outputs_dir = output_dir / "outputs"
+        dssp_outputs_dir.mkdir(parents=True, exist_ok=True)
+        console.print(f"[dim]Saving DSSP outputs to: {dssp_outputs_dir}[/dim]")
+        if len(thread_counts) > 1:
+            console.print(
+                "[yellow]Note:[/yellow] Output saved only once "
+                "(thread count does not affect DSSP results)"
+            )
+
     # Calculate total runs
     total_runs = len(input_files) * len(thread_counts) * runs
 
@@ -520,6 +548,14 @@ def benchmark(
                 desc = f"{input_file.name} t={n_threads}"
                 progress.update(task, description=desc)
 
+                # Calculate output path if saving outputs (only on last thread count)
+                dssp_output_path = None
+                if dssp_outputs_dir and n_threads == thread_counts[-1]:
+                    stem = input_file.stem
+                    if stem.endswith(".json"):
+                        stem = stem[:-5]  # Remove .json from .json.gz files
+                    dssp_output_path = dssp_outputs_dir / f"{stem}.dssp.json"
+
                 try:
                     result = run_benchmark(
                         tool,
@@ -527,6 +563,7 @@ def benchmark(
                         iterations=runs,
                         warmup=warmup,
                         n_threads=n_threads,
+                        output_path=dssp_output_path,
                     )
                     all_results.append(result)
                 except subprocess.CalledProcessError as e:
