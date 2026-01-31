@@ -132,9 +132,14 @@ pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig
 ///
 /// This allows using any parser (JSON, mmCIF, PDB) that produces ParseResult.
 pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.ParseResult, config: DsspConfig) CalculateError!DsspResult {
-    const residues = parse_result.residues;
     const ss_bonds = parse_result.ss_bonds;
     const side_chain_storage = parse_result.side_chain_storage;
+
+    // Filter to only complete residues (matching mkdssp behavior: dssp.cpp:1456-1460)
+    // mkdssp uses std::erase_if() to remove incomplete residues before processing
+    const residues = try filterCompleteResidues(allocator, parse_result.residues);
+    // Free the original residues array since we made a filtered copy
+    allocator.free(parse_result.residues);
 
     var timings = StepTimings{};
     const collect_timing = config.collect_timing;
@@ -255,6 +260,64 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Filter residues to match mkdssp behavior:
+/// 1. Keep only complete residues (have all backbone atoms N, CA, C, O)
+/// 2. Deduplicate by (chain_id, seq_id) - keep only first occurrence
+///
+/// mkdssp removes incomplete residues with std::erase_if() before processing,
+/// and implicitly deduplicates through its CIF parsing which keeps first altloc.
+fn filterCompleteResidues(allocator: Allocator, residues: []Residue) ![]Residue {
+    // Use a hash set to track seen (chain_id, seq_id) pairs
+    const SeenKey = struct {
+        chain_id: [4]u8,
+        chain_id_len: u8,
+        seq_id: i32,
+    };
+    var seen = std.AutoHashMap(SeenKey, void).init(allocator);
+    defer seen.deinit();
+
+    // First pass: count residues that pass the filter
+    var count: usize = 0;
+    for (residues) |res| {
+        if (!res.complete) continue;
+
+        const key = SeenKey{
+            .chain_id = res.chain_id,
+            .chain_id_len = res.chain_id_len,
+            .seq_id = res.seq_id,
+        };
+        const result = try seen.getOrPut(key);
+        if (!result.found_existing) {
+            count += 1;
+        }
+    }
+
+    // Allocate filtered array
+    const filtered = try allocator.alloc(Residue, count);
+
+    // Reset seen set for second pass
+    seen.clearRetainingCapacity();
+
+    // Second pass: copy residues that pass the filter
+    var idx: usize = 0;
+    for (residues) |res| {
+        if (!res.complete) continue;
+
+        const key = SeenKey{
+            .chain_id = res.chain_id,
+            .chain_id_len = res.chain_id_len,
+            .seq_id = res.seq_id,
+        };
+        const result = try seen.getOrPut(key);
+        if (!result.found_existing) {
+            filtered[idx] = res;
+            idx += 1;
+        }
+    }
+
+    return filtered;
+}
 
 fn findResidue(residues: []const Residue, chain_id: []const u8, seq_id: i32) ?usize {
     for (residues, 0..) |res, i| {
@@ -383,4 +446,104 @@ test "Statistics - structure counting" {
     try std.testing.expectEqual(@as(u32, 0), stats.getCount(.alpha_helix));
     stats.structure_counts[Statistics.structureIndex(.alpha_helix)] = 5;
     try std.testing.expectEqual(@as(u32, 5), stats.getCount(.alpha_helix));
+}
+
+test "calculate - filters incomplete residues" {
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 2,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [3.5, 0.0, 0.0],
+        \\        "CA": [5.0, 0.0, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 3,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [7.0, 0.0, 0.0],
+        \\        "CA": [8.5, 0.0, 0.0],
+        \\        "C": [9.5, 0.0, 0.0],
+        \\        "O": [9.5, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    // Second residue is incomplete (missing C, O), should be filtered out
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.total_residues);
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.complete_residues);
+}
+
+test "calculate - deduplicates by chain_id and seq_id" {
+    // Simulates alternate conformations with same seq_id
+    const input =
+        \\{
+        \\  "residues": [
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "ALA",
+        \\      "atoms": {
+        \\        "N": [0.0, 0.0, 0.0],
+        \\        "CA": [1.5, 0.0, 0.0],
+        \\        "C": [2.5, 0.0, 0.0],
+        \\        "O": [2.5, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 1,
+        \\      "compound_id": "SER",
+        \\      "atoms": {
+        \\        "N": [0.1, 0.0, 0.0],
+        \\        "CA": [1.6, 0.0, 0.0],
+        \\        "C": [2.6, 0.0, 0.0],
+        \\        "O": [2.6, 1.2, 0.0]
+        \\      }
+        \\    },
+        \\    {
+        \\      "chain_id": "A",
+        \\      "seq_id": 2,
+        \\      "compound_id": "GLY",
+        \\      "atoms": {
+        \\        "N": [3.5, 0.0, 0.0],
+        \\        "CA": [5.0, 0.0, 0.0],
+        \\        "C": [6.0, 0.0, 0.0],
+        \\        "O": [6.0, 1.2, 0.0]
+        \\      }
+        \\    }
+        \\  ]
+        \\}
+    ;
+
+    const allocator = std.testing.allocator;
+    var result = try calculate(allocator, input, .{});
+    defer result.deinit();
+
+    // Two residues have seq_id=1, only first should be kept
+    try std.testing.expectEqual(@as(u32, 2), result.statistics.total_residues);
+    // First kept residue should be ALA, not SER
+    try std.testing.expect(std.mem.eql(u8, result.residues[0].getCompoundId(), "ALA"));
 }

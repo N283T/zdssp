@@ -152,17 +152,20 @@ pub fn calculateGeometry(residues: []Residue) void {
 
     for (residues, 0..) |*res, i| {
         // phi: C(i-1) - N(i) - CA(i) - C(i)
-        if (i > 0 and residues[i - 1].chain_break == .none and res.chain_break == .none) {
+        // res.chain_break indicates break *before* this residue, so only check res.chain_break
+        if (i > 0 and res.chain_break == .none) {
             res.phi = geometry.dihedralAngle(residues[i - 1].c, res.n, res.ca, res.c);
         }
 
         // psi: N(i) - CA(i) - C(i) - N(i+1)
-        if (i + 1 < n and res.chain_break == .none and residues[i + 1].chain_break == .none) {
+        // residues[i+1].chain_break indicates break before residues[i+1] (i.e., between i and i+1)
+        if (i + 1 < n and residues[i + 1].chain_break == .none) {
             res.psi = geometry.dihedralAngle(res.n, res.ca, res.c, residues[i + 1].n);
         }
 
         // omega: CA(i) - C(i) - N(i+1) - CA(i+1)
-        if (i + 1 < n and res.chain_break == .none and residues[i + 1].chain_break == .none) {
+        // Same condition as psi: check if there's a break before next residue
+        if (i + 1 < n and residues[i + 1].chain_break == .none) {
             res.omega = geometry.dihedralAngle(res.ca, res.c, residues[i + 1].n, residues[i + 1].ca);
         }
 
@@ -378,4 +381,53 @@ test "calculateGeometry - two residues phi/psi/omega" {
     try std.testing.expect(residues[1].phi != null);
     // First residue should have psi defined
     try std.testing.expect(residues[0].psi != null);
+}
+
+test "calculateGeometry - phi at chain start" {
+    // Chain A: residue 0
+    // Chain B: residue 1 (new_chain break) - phi should be null
+    // Chain B: residue 2 - phi should be calculated using residue 1
+    var residues = [_]Residue{
+        .{
+            .ca = Vec3f32{ .x = 0.0, .y = 0.0, .z = 0.0 },
+            .c = Vec3f32{ .x = 1.5, .y = 0.0, .z = 0.0 },
+            .n = Vec3f32{ .x = -1.0, .y = 0.0, .z = 0.0 },
+            .o = Vec3f32{ .x = 1.5, .y = 1.2, .z = 0.0 },
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .complete = true,
+        },
+        .{
+            .ca = Vec3f32{ .x = 10.0, .y = 0.0, .z = 0.0 },
+            .c = Vec3f32{ .x = 11.5, .y = 0.0, .z = 0.0 },
+            .n = Vec3f32{ .x = 9.0, .y = 0.0, .z = 0.0 },
+            .o = Vec3f32{ .x = 11.5, .y = 1.2, .z = 0.0 },
+            .chain_id = .{ 'B', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .chain_break = .new_chain,
+            .complete = true,
+        },
+        .{
+            .ca = Vec3f32{ .x = 13.0, .y = 1.0, .z = 0.0 },
+            .c = Vec3f32{ .x = 14.5, .y = 1.0, .z = 0.0 },
+            .n = Vec3f32{ .x = 12.0, .y = 0.5, .z = 0.0 },
+            .o = Vec3f32{ .x = 14.5, .y = 2.2, .z = 0.0 },
+            .chain_id = .{ 'B', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .complete = true,
+        },
+    };
+    calculateGeometry(&residues);
+
+    // residue 0: phi should be null (first residue)
+    try std.testing.expect(residues[0].phi == null);
+    // residue 1: phi should be null (chain break before it)
+    try std.testing.expect(residues[1].phi == null);
+    // residue 2: phi should be defined (no chain break before it)
+    try std.testing.expect(residues[2].phi != null);
+
+    // residue 0: psi should be null (chain break after it, i.e., before residue 1)
+    try std.testing.expect(residues[0].psi == null);
+    // residue 1: psi should be defined (no chain break after it)
+    try std.testing.expect(residues[1].psi != null);
 }
