@@ -492,3 +492,46 @@ test "bridgesLinked - no shared index" {
 
     try std.testing.expect(!bridgesLinked(&a, &b));
 }
+
+test "Bridge.lessThan - tiebreaker by jBegin when iBegin equal" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: i=72, j=94
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 72);
+    try a.j_indices.append(allocator, 94);
+
+    // Bridge b: i=72, j=91 (same i, lower j)
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 72);
+    try b.j_indices.append(allocator, 91);
+
+    // b should come before a because jBegin(91) < jBegin(94)
+    try std.testing.expect(Bridge.lessThan({}, b, a));
+    try std.testing.expect(!Bridge.lessThan({}, a, b));
+
+    // Same bridge should return false (not less than itself)
+    try std.testing.expect(!Bridge.lessThan({}, a, a));
+}
+
+test "Bridge.lessThan - primary sort by iBegin" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: i=72, j=100
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 72);
+    try a.j_indices.append(allocator, 100);
+
+    // Bridge b: i=74, j=50 (higher i, lower j)
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 74);
+    try b.j_indices.append(allocator, 50);
+
+    // a should come before b because iBegin(72) < iBegin(74), regardless of j
+    try std.testing.expect(Bridge.lessThan({}, a, b));
+    try std.testing.expect(!Bridge.lessThan({}, b, a));
+}
