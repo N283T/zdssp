@@ -236,6 +236,10 @@ def compare_cached_file(zig_file: Path, mkdssp_file: Path) -> ComparisonResult:
         return ComparisonResult(
             file=name, residues=0, ss_matches=0, error=f"JSON parse error: {e}"
         )
+    except OSError as e:
+        return ComparisonResult(
+            file=name, residues=0, ss_matches=0, error=f"File read error: {e}"
+        )
 
     result = compare_outputs(zig_json, mkdssp_json)
     result.file = name
@@ -247,9 +251,10 @@ def compare_cached_wrapper(args: tuple[Path, Path]) -> ComparisonResult:
     try:
         return compare_cached_file(args[0], args[1])
     except Exception as e:
-        return ComparisonResult(
-            file=str(args[0]), residues=0, ss_matches=0, error=str(e)
-        )
+        name = args[0].stem
+        if name.endswith(".dssp"):
+            name = name[:-5]
+        return ComparisonResult(file=name, residues=0, ss_matches=0, error=str(e))
 
 
 def collect_input_files(paths: list[Path]) -> list[Path]:
@@ -267,7 +272,7 @@ def collect_input_files(paths: list[Path]) -> list[Path]:
 @app.command()
 def compare(
     inputs: Annotated[
-        list[Path],
+        list[Path] | None,
         typer.Argument(help="Input JSON files or directories"),
     ] = None,
     workers: Annotated[
@@ -294,6 +299,11 @@ def compare(
     results: list[ComparisonResult] = []
 
     if from_cache:
+        if inputs:
+            console.print(
+                "[yellow]Warning:[/yellow] --from-cache provided, "
+                "ignoring positional input files"
+            )
         # Compare from cached files
         zig_dir = from_cache / "zig"
         mkdssp_dir = from_cache / "mkdssp"
