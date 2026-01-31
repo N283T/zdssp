@@ -95,7 +95,10 @@ def _process_file_for_index(args: tuple[Path, str]) -> tuple[str, int | None]:
     """Process a single file for build-index (must be at module level for pickle)."""
     input_dir, filename = args
     pdb_id = get_pdb_id(filename)
-    residue_count = get_residue_count(input_dir / filename)
+    try:
+        residue_count = get_residue_count(input_dir / filename)
+    except Exception:
+        residue_count = None
     return pdb_id, residue_count
 
 
@@ -325,6 +328,10 @@ def build_index(
         console.print(f"[red]Error:[/red] Directory not found: {input_dir}")
         raise typer.Exit(1)
 
+    # Validate workers
+    if workers <= 0:
+        workers = max(1, os.cpu_count() or 1)
+
     # Scan for JSON files
     console.print(f"Scanning [cyan]{input_dir}[/cyan]...")
     filenames = scan_json_files(input_dir)
@@ -356,11 +363,15 @@ def build_index(
                 for args in args_list
             }
             for future in as_completed(futures):
-                pdb_id, residue_count = future.result()
-                if residue_count is not None:
-                    entries[pdb_id] = residue_count
-                else:
-                    errors.append(pdb_id)
+                try:
+                    pdb_id, residue_count = future.result()
+                    if residue_count is not None:
+                        entries[pdb_id] = residue_count
+                    else:
+                        errors.append(pdb_id)
+                except Exception:
+                    filename = futures[future]
+                    errors.append(get_pdb_id(filename))
                 progress.advance(task)
 
     # Report results

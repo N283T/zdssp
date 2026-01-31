@@ -417,7 +417,7 @@ def generate(
         from datetime import datetime, timezone
 
         index_path = output_path / "index.json"
-        entries = {s["name"]: s["residues"] for s in stats_list}
+        entries = dict(sorted((s["name"], s["residues"]) for s in stats_list))
         index_data = {
             "version": 1,
             "created": datetime.now(timezone.utc).isoformat(),
