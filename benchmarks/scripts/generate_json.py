@@ -89,13 +89,15 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
 
         for residue in polymer:
             res_dict = residue_to_dict(residue, chain.name)
+            # Only map complete residues - SS bonds referencing incomplete
+            # residues will be excluded (label lookup will return None)
             if res_dict is not None:
                 residues.append(res_dict)
-                # Build mapping for SS bond conversion
                 seqid_str = str(residue.seqid)
                 seqid_to_label[(chain.name, seqid_str)] = residue.label_seq
 
     # Extract disulfide bonds and convert to label_seq
+    # Bonds to incomplete or non-polymer residues are excluded
     ss_bonds: list[dict[str, Any]] = []
     for conn in connections:
         if conn.type == gemmi.ConnectionType.Disulf:
