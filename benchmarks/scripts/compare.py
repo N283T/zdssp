@@ -17,6 +17,9 @@ Usage:
 
     # Compare with detailed diff output
     ./compare.py benchmarks/inputs/101m.json --verbose
+
+    # Compare from pre-saved benchmark outputs (no re-running)
+    ./compare.py --from-cache benchmarks/outputs/
 """
 
 from __future__ import annotations
@@ -203,6 +206,52 @@ def compare_file_wrapper(input_file: Path) -> ComparisonResult:
         )
 
 
+def compare_cached_file(zig_file: Path, mkdssp_file: Path) -> ComparisonResult:
+    """Compare pre-saved DSSP outputs from cache."""
+    name = zig_file.stem
+    if name.endswith(".dssp"):
+        name = name[:-5]
+
+    if not zig_file.exists():
+        return ComparisonResult(
+            file=name,
+            residues=0,
+            ss_matches=0,
+            error=f"zig output not found: {zig_file}",
+        )
+    if not mkdssp_file.exists():
+        return ComparisonResult(
+            file=name,
+            residues=0,
+            ss_matches=0,
+            error=f"mkdssp output not found: {mkdssp_file}",
+        )
+
+    try:
+        with open(zig_file) as f:
+            zig_json = json.load(f)
+        with open(mkdssp_file) as f:
+            mkdssp_json = json.load(f)
+    except json.JSONDecodeError as e:
+        return ComparisonResult(
+            file=name, residues=0, ss_matches=0, error=f"JSON parse error: {e}"
+        )
+
+    result = compare_outputs(zig_json, mkdssp_json)
+    result.file = name
+    return result
+
+
+def compare_cached_wrapper(args: tuple[Path, Path]) -> ComparisonResult:
+    """Wrapper for ProcessPoolExecutor."""
+    try:
+        return compare_cached_file(args[0], args[1])
+    except Exception as e:
+        return ComparisonResult(
+            file=str(args[0]), residues=0, ss_matches=0, error=str(e)
+        )
+
+
 def collect_input_files(paths: list[Path]) -> list[Path]:
     """Collect input files from paths."""
     files: list[Path] = []
@@ -220,7 +269,7 @@ def compare(
     inputs: Annotated[
         list[Path],
         typer.Argument(help="Input JSON files or directories"),
-    ],
+    ] = None,
     workers: Annotated[
         int,
         typer.Option("--workers", "-w", help="Number of parallel workers"),
@@ -233,53 +282,121 @@ def compare(
         Path | None,
         typer.Option("--output-csv", "-o", help="Save results to CSV"),
     ] = None,
+    from_cache: Annotated[
+        Path | None,
+        typer.Option(
+            "--from-cache",
+            help="Compare from pre-saved outputs (expects zig/ and mkdssp/ subdirs)",
+        ),
+    ] = None,
 ) -> None:
     """Compare dssp_zig and mkdssp outputs."""
-    # Check binaries exist
-    zig_binary, mkdssp_binary = get_binary_paths()
-    if not zig_binary.exists():
-        console.print(f"[red]Error:[/red] dssp_zig not found at {zig_binary}")
-        console.print("[dim]Build with: zig build -Doptimize=ReleaseFast[/dim]")
-        raise typer.Exit(1)
-    if not mkdssp_binary.exists():
-        console.print(f"[red]Error:[/red] mkdssp not found at {mkdssp_binary}")
-        raise typer.Exit(1)
-
-    # Collect files
-    input_files = collect_input_files(inputs)
-    if not input_files:
-        console.print("[red]Error:[/red] No input files found")
-        raise typer.Exit(1)
-
-    console.print(f"Comparing [cyan]{len(input_files)}[/cyan] files...\n")
-
-    # Run comparisons
     results: list[ComparisonResult] = []
 
-    if len(input_files) == 1:
-        # Single file - no progress bar needed
-        result = compare_file(input_files[0])
-        results.append(result)
+    if from_cache:
+        # Compare from cached files
+        zig_dir = from_cache / "zig"
+        mkdssp_dir = from_cache / "mkdssp"
+
+        if not zig_dir.exists():
+            console.print(
+                f"[red]Error:[/red] zig output directory not found: {zig_dir}"
+            )
+            raise typer.Exit(1)
+        if not mkdssp_dir.exists():
+            console.print(
+                f"[red]Error:[/red] mkdssp output directory not found: {mkdssp_dir}"
+            )
+            raise typer.Exit(1)
+
+        # Find all zig output files
+        zig_files = sorted(zig_dir.glob("*.dssp.json"))
+        if not zig_files:
+            console.print(f"[red]Error:[/red] No .dssp.json files found in {zig_dir}")
+            raise typer.Exit(1)
+
+        # Build pairs of (zig_file, mkdssp_file)
+        file_pairs: list[tuple[Path, Path]] = []
+        for zig_file in zig_files:
+            mkdssp_file = mkdssp_dir / zig_file.name
+            file_pairs.append((zig_file, mkdssp_file))
+
+        console.print(
+            f"Comparing [cyan]{len(file_pairs)}[/cyan] cached outputs from {from_cache}...\n"
+        )
+
+        if len(file_pairs) == 1:
+            result = compare_cached_file(file_pairs[0][0], file_pairs[0][1])
+            results.append(result)
+        else:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                TextColumn("{task.completed}/{task.total}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Comparing", total=len(file_pairs))
+
+                with ProcessPoolExecutor(max_workers=workers) as executor:
+                    futures = {
+                        executor.submit(compare_cached_wrapper, pair): pair
+                        for pair in file_pairs
+                    }
+
+                    for future in as_completed(futures):
+                        result = future.result()
+                        results.append(result)
+                        progress.advance(task)
     else:
-        # Multiple files - use progress bar and parallel execution
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TextColumn("{task.completed}/{task.total}"),
-            console=console,
-        ) as progress:
-            task = progress.add_task("Comparing", total=len(input_files))
+        # Original behavior: run tools and compare
+        if not inputs:
+            console.print("[red]Error:[/red] No input files specified")
+            console.print("[dim]Use --from-cache or provide input files[/dim]")
+            raise typer.Exit(1)
 
-            with ProcessPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(compare_file_wrapper, f): f for f in input_files
-                }
+        # Check binaries exist
+        zig_binary, mkdssp_binary = get_binary_paths()
+        if not zig_binary.exists():
+            console.print(f"[red]Error:[/red] dssp_zig not found at {zig_binary}")
+            console.print("[dim]Build with: zig build -Doptimize=ReleaseFast[/dim]")
+            raise typer.Exit(1)
+        if not mkdssp_binary.exists():
+            console.print(f"[red]Error:[/red] mkdssp not found at {mkdssp_binary}")
+            raise typer.Exit(1)
 
-                for future in as_completed(futures):
-                    result = future.result()
-                    results.append(result)
-                    progress.advance(task)
+        # Collect files
+        input_files = collect_input_files(inputs)
+        if not input_files:
+            console.print("[red]Error:[/red] No input files found")
+            raise typer.Exit(1)
+
+        console.print(f"Comparing [cyan]{len(input_files)}[/cyan] files...\n")
+
+        if len(input_files) == 1:
+            # Single file - no progress bar needed
+            result = compare_file(input_files[0])
+            results.append(result)
+        else:
+            # Multiple files - use progress bar and parallel execution
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                TextColumn("{task.completed}/{task.total}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Comparing", total=len(input_files))
+
+                with ProcessPoolExecutor(max_workers=workers) as executor:
+                    futures = {
+                        executor.submit(compare_file_wrapper, f): f for f in input_files
+                    }
+
+                    for future in as_completed(futures):
+                        result = future.result()
+                        results.append(result)
+                        progress.advance(task)
 
     # Sort by file name
     results.sort(key=lambda r: r.file)
