@@ -111,7 +111,8 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
             file="",
             residues=len(zig_res),
             ss_matches=0,
-            error=f"Residue count mismatch: zig={len(zig_res)}, mkdssp={len(mkdssp_res)}",
+            error=f"Residue count mismatch: zig={len(zig_res)}, "
+            f"mkdssp={len(mkdssp_res)}",
         )
 
     ss_matches = 0
@@ -119,7 +120,7 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
     acc_diffs = 0
     hbond_diffs = 0
 
-    for i, (z, m) in enumerate(zip(zig_res, mkdssp_res)):
+    for i, (z, m) in enumerate(zip(zig_res, mkdssp_res, strict=True)):
         # Secondary structure
         z_ss = z.get("secondary_structure", "?")
         m_ss = m.get("secondary_structure", "?")
@@ -333,7 +334,8 @@ def compare(
             file_pairs.append((zig_file, mkdssp_file))
 
         console.print(
-            f"Comparing [cyan]{len(file_pairs)}[/cyan] cached outputs from {from_cache}...\n"
+            f"Comparing [cyan]{len(file_pairs)}[/cyan] cached outputs "
+            f"from {from_cache}...\n"
         )
 
         if len(file_pairs) == 1:

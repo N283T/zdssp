@@ -259,7 +259,8 @@ def run_mkdssp(
         "json" if output_path else "dssp",
         str(input_file),
     ]
-    # mkdssp uses positional argument for output file: mkdssp [options] input-file [output-file]
+    # mkdssp uses positional argument for output file:
+    # mkdssp [options] input-file [output-file]
     if output_path:
         cmd.append(str(output_path))
 
@@ -518,7 +519,7 @@ def benchmark(
         if len(thread_counts) > 1:
             console.print(
                 "[yellow]Note:[/yellow] Output saved only once "
-                f"(thread count does not affect DSSP results)"
+                "(thread count does not affect DSSP results)"
             )
 
     # Calculate total runs
