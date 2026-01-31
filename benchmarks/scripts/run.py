@@ -9,19 +9,25 @@ Runs benchmark for a single tool with configurable thread counts.
 Results are saved to CSV with execution config in JSON.
 
 Usage:
-    # Run zig benchmark with thread scaling
-    ./run.py --tool zig --threads 1-10 benchmarks/inputs/
+    # Run on all files in input directory
+    ./run.py --tool zig --threads 1-10 --input-dir benchmarks/inputs/
+
+    # Run on stratified sample (from sample.py output)
+    ./run.py --tool zig --threads 1-10 \\
+        --input-dir benchmarks/inputs/ \\
+        --sample-file benchmarks/samples/stratified_1k.json
 
     # Run mkdssp benchmark (2 threads fixed)
-    ./run.py --tool mkdssp benchmarks/inputs/
+    ./run.py --tool mkdssp --input-dir benchmarks/inputs/
 
     # Single run for testing
-    ./run.py --tool zig --threads 1 --runs 1 benchmarks/inputs/
+    ./run.py --tool zig --threads 1 --runs 1 --input-dir benchmarks/inputs/
 
 Output:
     benchmarks/results/{tool}/
     ├── config.json   # System info and parameters
-    └── results.csv   # Benchmark results
+    ├── results.csv   # Benchmark results
+    └── outputs/      # DSSP outputs (if --save-outputs)
 """
 
 from __future__ import annotations
@@ -47,6 +53,53 @@ app = typer.Typer(help=__doc__)
 console = Console()
 
 TOOLS = ["zig", "mkdssp"]
+
+
+def scan_input_directory(input_dir: Path) -> list[str]:
+    """Scan directory for .json/.json.gz files and return PDB IDs.
+
+    Uses os.scandir for fast scanning of large directories.
+    """
+    entries = []
+    with os.scandir(input_dir) as it:
+        for entry in it:
+            if entry.is_file() and (
+                entry.name.endswith(".json.gz") or entry.name.endswith(".json")
+            ):
+                entries.append(entry.name)
+
+    # Sort by name
+    entries.sort()
+
+    pdb_ids = []
+    for filename in entries:
+        if filename.endswith(".json.gz"):
+            pdb_id = filename[:-8]  # Remove .json.gz
+        else:
+            pdb_id = filename[:-5]  # Remove .json
+        pdb_ids.append(pdb_id)
+
+    return pdb_ids
+
+
+def load_sample_file(sample_path: Path) -> list[str]:
+    """Load sample file and return list of PDB IDs."""
+    with open(sample_path) as f:
+        data = json.load(f)
+    if "samples" not in data:
+        raise ValueError(f"Invalid sample file: missing 'samples' key in {sample_path}")
+    return data["samples"]
+
+
+def get_input_file_path(input_dir: Path, pdb_id: str) -> Path | None:
+    """Get input file path for a PDB ID, trying .json.gz then .json."""
+    json_gz = input_dir / f"{pdb_id}.json.gz"
+    if json_gz.exists():
+        return json_gz
+    json_file = input_dir / f"{pdb_id}.json"
+    if json_file.exists():
+        return json_file
+    return None
 
 
 @dataclass
@@ -313,20 +366,6 @@ def run_benchmark(
     return result
 
 
-def collect_input_files(paths: list[Path]) -> list[Path]:
-    """Collect input files from paths, expanding directories."""
-    files: list[Path] = []
-    for path in paths:
-        if path.is_dir():
-            files.extend(path.glob("*.json.gz"))
-            files.extend(path.glob("*.json"))
-        elif path.exists():
-            files.append(path)
-        else:
-            console.print(f"[yellow]Warning: {path} does not exist, skipping[/yellow]")
-    return sorted(set(files))
-
-
 def print_results_table(results: list[BenchmarkResult], *, title: str) -> None:
     """Print benchmark results in a formatted table."""
     table = Table(title=f"{title} Benchmark Results")
@@ -358,7 +397,9 @@ def write_results(
     tool: str,
     thread_counts: list[int],
     runs: int,
-    input_files: list[Path],
+    pdb_ids: list[str],
+    input_dir: Path,
+    sample_file: Path | None,
 ) -> None:
     """Write benchmark results to CSV and config to JSON."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -372,7 +413,9 @@ def write_results(
             "tool": tool,
             "thread_counts": thread_counts,
             "runs": runs,
-            "structures": [f.stem for f in input_files],
+            "structures": pdb_ids,
+            "input_dir": str(input_dir),
+            "sample_file": str(sample_file) if sample_file else None,
         },
     }
     config_path = output_dir / "config.json"
@@ -432,10 +475,6 @@ def write_results(
 
 @app.command()
 def benchmark(
-    inputs: Annotated[
-        list[Path],
-        typer.Argument(help="Input JSON files or directories"),
-    ],
     tool: Annotated[
         str,
         typer.Option("--tool", "-t", help="Tool: zig, mkdssp"),
@@ -464,6 +503,14 @@ def benchmark(
             "--save-outputs", "-s", help="Save DSSP outputs to {output-dir}/outputs/"
         ),
     ] = False,
+    input_dir: Annotated[
+        Path | None,
+        typer.Option("--input-dir", "-i", help="Input directory with .json.gz files"),
+    ] = None,
+    sample_file: Annotated[
+        Path | None,
+        typer.Option("--sample-file", "-S", help="Sample file from sample.py"),
+    ] = None,
 ) -> None:
     """Run DSSP benchmark for a single tool."""
     # Validate tool
@@ -502,8 +549,55 @@ def benchmark(
             )
         raise typer.Exit(1)
 
-    # Collect input files
-    input_files = collect_input_files(inputs)
+    # Validate sample_file requires input_dir
+    if sample_file is not None and input_dir is None:
+        console.print(
+            "[red]Error:[/red] --sample-file requires --input-dir to be specified"
+        )
+        raise typer.Exit(1)
+
+    # Load sample file if provided
+    sample_ids: set[str] | None = None
+    if sample_file is not None:
+        if not sample_file.exists():
+            console.print(f"[red]Error:[/red] Sample file not found: {sample_file}")
+            raise typer.Exit(1)
+        sample_ids = set(load_sample_file(sample_file))
+        console.print(
+            f"Loaded [cyan]{len(sample_ids):,}[/cyan] samples from {sample_file}"
+        )
+
+    # Setup input directory
+    if input_dir is None:
+        input_dir = Path(__file__).parent.parent / "inputs"
+    if not input_dir.exists():
+        console.print(f"[red]Error:[/red] Input directory not found: {input_dir}")
+        raise typer.Exit(1)
+
+    # Scan for PDB IDs
+    pdb_ids = scan_input_directory(input_dir)
+    if not pdb_ids:
+        console.print(f"[red]Error:[/red] No .json/.json.gz files found in {input_dir}")
+        raise typer.Exit(1)
+
+    # Filter by sample file if provided
+    if sample_ids is not None:
+        pdb_ids = [pdb_id for pdb_id in pdb_ids if pdb_id in sample_ids]
+        if not pdb_ids:
+            console.print(
+                "[red]Error:[/red] No matching structures found in sample file"
+            )
+            raise typer.Exit(1)
+
+    console.print(f"Found [cyan]{len(pdb_ids):,}[/cyan] structures in {input_dir}")
+
+    # Resolve input file paths
+    input_files: list[Path] = []
+    for pdb_id in pdb_ids:
+        file_path = get_input_file_path(input_dir, pdb_id)
+        if file_path is not None:
+            input_files.append(file_path)
+
     if not input_files:
         console.print("[red]Error:[/red] No input files found")
         raise typer.Exit(1)
@@ -581,7 +675,16 @@ def benchmark(
     # Print and save results
     if all_results:
         print_results_table(all_results, title=tool.upper())
-        write_results(all_results, output_dir, tool, thread_counts, runs, input_files)
+        write_results(
+            all_results,
+            output_dir,
+            tool,
+            thread_counts,
+            runs,
+            pdb_ids,
+            input_dir,
+            sample_file,
+        )
 
     console.print("\n[green]Done![/green]")
 
