@@ -24,6 +24,7 @@ Usage:
 
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import tempfile
@@ -466,8 +467,6 @@ def compare(
 
     # Save to CSV if requested
     if output_csv:
-        import csv
-
         output_csv.parent.mkdir(parents=True, exist_ok=True)
         with open(output_csv, "w", newline="") as f:
             writer = csv.DictWriter(

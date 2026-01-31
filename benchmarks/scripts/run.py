@@ -515,6 +515,11 @@ def benchmark(
     if save_outputs:
         save_outputs.mkdir(parents=True, exist_ok=True)
         console.print(f"[dim]Saving DSSP outputs to: {save_outputs}[/dim]")
+        if len(thread_counts) > 1:
+            console.print(
+                "[yellow]Note:[/yellow] Output saved only once "
+                f"(thread count does not affect DSSP results)"
+            )
 
     # Calculate total runs
     total_runs = len(input_files) * len(thread_counts) * runs
