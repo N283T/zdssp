@@ -19,7 +19,7 @@ Usage:
     ./compare.py benchmarks/inputs/101m.json --verbose
 
     # Compare from pre-saved benchmark outputs (no re-running)
-    ./compare.py --from-cache benchmarks/results/
+    ./compare.py --zig-cache results/zig --mkdssp-cache results/mkdssp
 """
 
 from __future__ import annotations
@@ -289,26 +289,36 @@ def compare(
         Path | None,
         typer.Option("--output-csv", "-o", help="Save results to CSV"),
     ] = None,
-    from_cache: Annotated[
+    zig_cache: Annotated[
+        Path | None,
+        typer.Option("--zig-cache", help="zig benchmark output dir (with outputs/)"),
+    ] = None,
+    mkdssp_cache: Annotated[
         Path | None,
         typer.Option(
-            "--from-cache",
-            help="Compare from pre-saved outputs (expects {dir}/zig/outputs/)",
+            "--mkdssp-cache", help="mkdssp benchmark output dir (with outputs/)"
         ),
     ] = None,
 ) -> None:
     """Compare dssp_zig and mkdssp outputs."""
     results: list[ComparisonResult] = []
 
-    if from_cache:
+    # Validate cache options - both must be provided together
+    if bool(zig_cache) != bool(mkdssp_cache):
+        console.print(
+            "[red]Error:[/red] Both --zig-cache and --mkdssp-cache must be provided"
+        )
+        raise typer.Exit(1)
+
+    if zig_cache and mkdssp_cache:
         if inputs:
             console.print(
-                "[yellow]Warning:[/yellow] --from-cache provided, "
+                "[yellow]Warning:[/yellow] --zig-cache/--mkdssp-cache provided, "
                 "ignoring positional input files"
             )
         # Compare from cached files
-        zig_dir = from_cache / "zig" / "outputs"
-        mkdssp_dir = from_cache / "mkdssp" / "outputs"
+        zig_dir = zig_cache / "outputs"
+        mkdssp_dir = mkdssp_cache / "outputs"
 
         if not zig_dir.exists():
             console.print(
@@ -333,10 +343,7 @@ def compare(
             mkdssp_file = mkdssp_dir / zig_file.name
             file_pairs.append((zig_file, mkdssp_file))
 
-        console.print(
-            f"Comparing [cyan]{len(file_pairs)}[/cyan] cached outputs "
-            f"from {from_cache}...\n"
-        )
+        console.print(f"Comparing [cyan]{len(file_pairs)}[/cyan] cached outputs...\n")
 
         if len(file_pairs) == 1:
             result = compare_cached_file(file_pairs[0][0], file_pairs[0][1])
