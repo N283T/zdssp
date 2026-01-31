@@ -299,9 +299,9 @@ def generate(
         bool,
         typer.Option("--no-compress", help="Don't gzip compress output"),
     ] = False,
-    index: Annotated[
+    no_index: Annotated[
         bool,
-        typer.Option("--index", "-i", help="Generate index.json with residue counts"),
+        typer.Option("--no-index", help="Skip generating index.json"),
     ] = False,
 ) -> None:
     """Generate benchmark JSON from mmCIF files."""
@@ -412,8 +412,8 @@ def generate(
             console.print(f"  ... and {len(errors) - 5} more")
         raise typer.Exit(1)
 
-    # Generate index.json if requested
-    if index:
+    # Generate index.json (default, skip with --no-index)
+    if not no_index:
         from datetime import datetime, timezone
 
         index_path = output_path / "index.json"
