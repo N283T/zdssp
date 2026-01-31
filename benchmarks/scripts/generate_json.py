@@ -53,18 +53,8 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
     Returns:
         Dictionary in dssp-zig JSON format
     """
-    # Extract disulfide bonds BEFORE removing anything
-    ss_bonds: list[dict[str, Any]] = []
-    for conn in structure.connections:
-        if conn.type == gemmi.ConnectionType.Disulf:
-            ss_bonds.append(
-                {
-                    "chain1": conn.partner1.chain_name,
-                    "seq1": conn.partner1.res_id.seqid.num,
-                    "chain2": conn.partner2.chain_name,
-                    "seq2": conn.partner2.res_id.seqid.num,
-                }
-            )
+    # Save connections before modifying structure
+    connections = list(structure.connections)
 
     # Setup entities to populate entity_type (needed for PDB files)
     structure.setup_entities()
@@ -81,6 +71,10 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
     if not structure:
         return {"residue_count": 0, "residues": residues}
 
+    # Build mapping from (chain_name, seqid_str) -> label_seq for SS bond conversion
+    # seqid_str includes insertion code (e.g., "40" or "40A")
+    seqid_to_label: dict[tuple[str, str], int] = {}
+
     model = structure[0]
     for chain in model:
         # Use get_polymer() to get only polymer residues
@@ -95,8 +89,36 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
 
         for residue in polymer:
             res_dict = residue_to_dict(residue, chain.name)
+            # Only map complete residues - SS bonds referencing incomplete
+            # residues will be excluded (label lookup will return None)
             if res_dict is not None:
                 residues.append(res_dict)
+                seqid_str = str(residue.seqid)
+                seqid_to_label[(chain.name, seqid_str)] = residue.label_seq
+
+    # Extract disulfide bonds and convert to label_seq
+    # Bonds to incomplete or non-polymer residues are excluded
+    ss_bonds: list[dict[str, Any]] = []
+    for conn in connections:
+        if conn.type == gemmi.ConnectionType.Disulf:
+            chain1 = conn.partner1.chain_name
+            chain2 = conn.partner2.chain_name
+            seqid1 = str(conn.partner1.res_id.seqid)
+            seqid2 = str(conn.partner2.res_id.seqid)
+
+            # Convert auth_seq_id to label_seq
+            label1 = seqid_to_label.get((chain1, seqid1))
+            label2 = seqid_to_label.get((chain2, seqid2))
+
+            if label1 is not None and label2 is not None:
+                ss_bonds.append(
+                    {
+                        "chain1": chain1,
+                        "seq1": label1,
+                        "chain2": chain2,
+                        "seq2": label2,
+                    }
+                )
 
     result: dict[str, Any] = {"residue_count": len(residues), "residues": residues}
     if ss_bonds:
@@ -124,8 +146,9 @@ def residue_to_dict(residue: gemmi.Residue, chain_id: str) -> dict[str, Any] | N
         if atom is not None:
             atoms[name] = [atom.pos.x, atom.pos.y, atom.pos.z]
 
-    # Skip residues without any backbone atoms
-    if not atoms:
+    # Skip incomplete residues (missing any backbone atom)
+    # This matches mkdssp behavior which filters with std::erase_if(!mComplete)
+    if len(atoms) != 4:
         return None
 
     # Get side chain atoms (H already removed by remove_hydrogens)
@@ -140,7 +163,7 @@ def residue_to_dict(residue: gemmi.Residue, chain_id: str) -> dict[str, Any] | N
 
     result: dict[str, Any] = {
         "chain_id": chain_id,
-        "seq_id": residue.seqid.num,
+        "seq_id": residue.label_seq,  # Use label_seq_id (unique, matches mkdssp)
         "compound_id": residue.name,
         "atoms": atoms,
     }
