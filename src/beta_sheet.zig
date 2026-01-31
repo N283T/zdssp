@@ -91,7 +91,12 @@ const Bridge = struct {
         if (chain_cmp != .eq) {
             return chain_cmp == .lt;
         }
-        return a.iBegin() < b.iBegin();
+        if (a.iBegin() != b.iBegin()) {
+            return a.iBegin() < b.iBegin();
+        }
+        // Tiebreaker: sort by jBegin to ensure deterministic order
+        // This ensures bridges at the same i-position are ordered by j
+        return a.jBegin() < b.jBegin();
     }
 };
 
@@ -214,11 +219,14 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
 
             var is_bulge = false;
             if (bridges.items[bi].bridge_type == .parallel) {
-                is_bulge = (jbj > jei and jbj - jei < 6 and ibj > iei and ibj - iei < 3) or
-                    (jbj > jei and jbj - jei < 3);
+                // mkdssp: bulge = ((jbj - jei < 6 and ibj - iei < 3) or (jbj - jei < 3))
+                // Note: jbj >= jei handles the case where both bridges end at same j-index
+                is_bulge = (jbj >= jei and jbj - jei < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbj >= jei and jbj - jei < 3);
             } else {
-                is_bulge = (jbi > jej and jbi - jej < 6 and ibj > iei and ibj - iei < 3) or
-                    (jbi > jej and jbi - jej < 3);
+                // mkdssp: bulge = ((jbi - jej < 6 and ibj - iei < 3) or (jbi - jej < 3))
+                is_bulge = (jbi >= jej and jbi - jej < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbi >= jej and jbi - jej < 3);
             }
 
             if (is_bulge) {
@@ -483,4 +491,47 @@ test "bridgesLinked - no shared index" {
     try b.j_indices.append(allocator, 25);
 
     try std.testing.expect(!bridgesLinked(&a, &b));
+}
+
+test "Bridge.lessThan - tiebreaker by jBegin when iBegin equal" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: i=72, j=94
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 72);
+    try a.j_indices.append(allocator, 94);
+
+    // Bridge b: i=72, j=91 (same i, lower j)
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 72);
+    try b.j_indices.append(allocator, 91);
+
+    // b should come before a because jBegin(91) < jBegin(94)
+    try std.testing.expect(Bridge.lessThan({}, b, a));
+    try std.testing.expect(!Bridge.lessThan({}, a, b));
+
+    // Same bridge should return false (not less than itself)
+    try std.testing.expect(!Bridge.lessThan({}, a, a));
+}
+
+test "Bridge.lessThan - primary sort by iBegin" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: i=72, j=100
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 72);
+    try a.j_indices.append(allocator, 100);
+
+    // Bridge b: i=74, j=50 (higher i, lower j)
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 74);
+    try b.j_indices.append(allocator, 50);
+
+    // a should come before b because iBegin(72) < iBegin(74), regardless of j
+    try std.testing.expect(Bridge.lessThan({}, a, b));
+    try std.testing.expect(!Bridge.lessThan({}, b, a));
 }
