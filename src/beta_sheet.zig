@@ -91,7 +91,12 @@ const Bridge = struct {
         if (chain_cmp != .eq) {
             return chain_cmp == .lt;
         }
-        return a.iBegin() < b.iBegin();
+        if (a.iBegin() != b.iBegin()) {
+            return a.iBegin() < b.iBegin();
+        }
+        // Tiebreaker: sort by jBegin to ensure deterministic order
+        // This ensures bridges at the same i-position are ordered by j
+        return a.jBegin() < b.jBegin();
     }
 };
 
@@ -214,11 +219,14 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
 
             var is_bulge = false;
             if (bridges.items[bi].bridge_type == .parallel) {
-                is_bulge = (jbj > jei and jbj - jei < 6 and ibj > iei and ibj - iei < 3) or
-                    (jbj > jei and jbj - jei < 3);
+                // mkdssp: bulge = ((jbj - jei < 6 and ibj - iei < 3) or (jbj - jei < 3))
+                // Note: jbj >= jei handles the case where both bridges end at same j-index
+                is_bulge = (jbj >= jei and jbj - jei < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbj >= jei and jbj - jei < 3);
             } else {
-                is_bulge = (jbi > jej and jbi - jej < 6 and ibj > iei and ibj - iei < 3) or
-                    (jbi > jej and jbi - jej < 3);
+                // mkdssp: bulge = ((jbi - jej < 6 and ibj - iei < 3) or (jbi - jej < 3))
+                is_bulge = (jbi >= jej and jbi - jej < 6 and ibj > iei and ibj - iei < 3) or
+                    (jbi >= jej and jbi - jej < 3);
             }
 
             if (is_bulge) {
