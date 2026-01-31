@@ -545,9 +545,9 @@ def benchmark(
                 desc = f"{input_file.name} t={n_threads}"
                 progress.update(task, description=desc)
 
-                # Calculate output path if saving outputs
+                # Calculate output path if saving outputs (only on last thread count)
                 dssp_output_path = None
-                if save_outputs:
+                if save_outputs and n_threads == thread_counts[-1]:
                     stem = input_file.stem
                     if stem.endswith(".json"):
                         stem = stem[:-5]  # Remove .json from .json.gz files
