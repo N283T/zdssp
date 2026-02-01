@@ -135,8 +135,13 @@ def residue_to_dict(residue: gemmi.Residue, chain_id: str) -> dict[str, Any] | N
         chain_id: Chain identifier
 
     Returns:
-        Dictionary with residue data, or None if missing backbone atoms
+        Dictionary with residue data, or None if missing backbone atoms or UNK residue
     """
+    # Skip UNK (unknown) residues - they have different H-bond energy calculations
+    # between dssp-zig and mkdssp, causing comparison differences (e.g., 6oig)
+    if residue.name == "UNK":
+        return None
+
     # Get backbone atoms using find_atom (handles altloc automatically)
     atoms: dict[str, list[float]] = {}
     backbone_names = ["N", "CA", "C", "O"]

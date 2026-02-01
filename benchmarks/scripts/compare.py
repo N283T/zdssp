@@ -41,8 +41,12 @@ from rich.table import Table
 console = Console()
 app = typer.Typer(help=__doc__)
 
+# H-bond patterns (i±3, i±4, i±5 for helices) can propagate SS differences
+# from near-threshold residues to their neighbors
+NEAR_THRESHOLD_NEIGHBOR_RANGE = 5
 
-@dataclass
+
+@dataclass(slots=True)
 class SSDiff:
     """A single secondary structure difference."""
 
@@ -159,14 +163,17 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
             seq_id = z.get("seq_id", i)
             residue_id = f"{chain_id}:{seq_id}"
 
-            # Check if this residue OR any neighbor within ±5 residues is near-threshold
-            # H-bond patterns (i+3, i+4, i+5 for helices) can propagate differences
+            # Check if this residue OR any neighbor is near-threshold
+            # SS differences can propagate from nearby residues with threshold-boundary H-bonds
             is_near_threshold = z.get("near_threshold", False)
             if not is_near_threshold:
-                for offset in range(-5, 6):
-                    if (i + offset) in near_threshold_indices:
-                        is_near_threshold = True
-                        break
+                is_near_threshold = any(
+                    (i + offset) in near_threshold_indices
+                    for offset in range(
+                        -NEAR_THRESHOLD_NEIGHBOR_RANGE,
+                        NEAR_THRESHOLD_NEIGHBOR_RANGE + 1,
+                    )
+                )
 
             ss_diffs.append(
                 SSDiff(
@@ -562,6 +569,8 @@ def compare(
                     "residues",
                     "ss_matches",
                     "ss_match_rate",
+                    "near_threshold_diffs",
+                    "unexpected_diffs",
                     "acc_diffs",
                     "hbond_diffs",
                     "error",
@@ -575,6 +584,8 @@ def compare(
                         "residues": r.residues,
                         "ss_matches": r.ss_matches,
                         "ss_match_rate": f"{r.ss_match_rate:.2f}",
+                        "near_threshold_diffs": r.near_threshold_diffs,
+                        "unexpected_diffs": r.unexpected_diffs,
                         "acc_diffs": r.acc_diffs,
                         "hbond_diffs": r.hbond_diffs,
                         "error": r.error or "",
