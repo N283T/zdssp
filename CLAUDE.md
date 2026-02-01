@@ -55,15 +55,26 @@ find benchmarks/inputs -name "*.json" | head -100 | xargs ./benchmarks/scripts/c
 
 ### Floating-Point Precision at Threshold Boundaries
 
-mkdssp との比較で、ごく稀に (5000ファイル中1件) H-bond エネルギーが閾値 (-0.5 kcal/mol) のちょうど境界にある残基で結果が異なる場合がある。
+mkdssp との比較で、ごく稀に H-bond エネルギーが閾値 (-0.5 kcal/mol) の境界にある残基で結果が異なる。
 
-**例**: 6yba の残基 2465, 2466, 2712
+**確認されている差分** (146,508残基中8残基 = 0.005%):
+- 6yba: 3残基 (H-bond閾値)
+- 4bpx, 6j4w, 7vs5: 各1残基 (H-bond閾値)
+- 6oig: 1残基 (UNK残基のエネルギー差)
+- 6uwi: 1残基 (ラダーマージのオーバーラップ処理)
 
-**原因**: IEEE 754 浮動小数点の精度限界
-- C++: `-0.500500...` → 丸めて `-0.501` → 閾値通過
-- Zig: `-0.500499...` → 丸めて `-0.500` → 閾値通過せず
-- 差は約 1e-6 kcal/mol (f32 の精度限界)
+**原因**: IEEE 754 浮動小数点の精度限界 + ハード閾値設計
+- DSSP: `energy < -0.5` で「H-bond存在」を二値判定
+- -0.5001 vs -0.4999 で結果が反転
+- 0.001 kcal/mol の差は実験精度 (~0.1 kcal/mol) より遥かに小さい
 
-**影響**: 実用上は無視できるレベル (5,252,658 残基中 3 残基 = 0.00006%)
+**設計上の問題**: DSSPアルゴリズム自体の限界
+- 閾値ベースの判定は本質的に不連続
+- 任意精度演算以外では完全一致は不可能
+- オリジナルDSSP (Kabsch & Sander 1983) からの仕様
 
-詳細: `benchmarks/plans/adaptive-roaming-tarjan.md`
+**影響**: 実用上は無視できる
+- シート/ストランド構造は正しく検出
+- 生物学的解釈に影響なし
+
+詳細: `plans/remaining-ss-differences.md`

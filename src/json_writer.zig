@@ -9,6 +9,50 @@ const StructureType = types.StructureType;
 const DsspResult = dssp_mod.DsspResult;
 const Statistics = dssp_mod.Statistics;
 
+// Threshold margin for warning (kcal/mol)
+// Energies within this range of -0.5 may produce different results from mkdssp.
+// This is intentionally conservative: we flag energies on BOTH sides of the threshold
+// (-0.51 to -0.49) because:
+// 1. Energies slightly above -0.5 (e.g., -0.49) could be computed as below -0.5 by mkdssp
+// 2. Energies slightly below -0.5 (e.g., -0.51) could be computed as above -0.5 by mkdssp
+// The 0.01 margin (~2 ULPs at f32 precision near -0.5) covers typical floating-point variance.
+const kThresholdMargin: f32 = 0.01;
+
+/// Calculate minimum distance from H-bond threshold (-0.5 kcal/mol).
+/// Returns null if no valid H-bonds exist.
+fn getThresholdMargin(res: *const Residue) ?f32 {
+    const threshold = types.kMaxHBondEnergyF32; // -0.5
+    var min_margin: ?f32 = null;
+
+    // Check all H-bond slots
+    const hbonds = [_]types.HBond{
+        res.hbond_donor[0],
+        res.hbond_donor[1],
+        res.hbond_acceptor[0],
+        res.hbond_acceptor[1],
+    };
+
+    for (hbonds) |hb| {
+        // Only consider valid H-bonds with meaningful energy
+        if (hb.residue_index != null and hb.energy != 0.0) {
+            const margin = @abs(hb.energy - threshold);
+            if (min_margin == null or margin < min_margin.?) {
+                min_margin = margin;
+            }
+        }
+    }
+
+    return min_margin;
+}
+
+/// Check if residue has any H-bond energy near the threshold.
+fn isNearThreshold(res: *const Residue) bool {
+    if (getThresholdMargin(res)) |margin| {
+        return margin < kThresholdMargin;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // Output format
 // ---------------------------------------------------------------------------
@@ -34,6 +78,32 @@ pub fn writeJson(writer: anytype, result: *const DsspResult) !void {
     try writer.print("    \"hbond_count\": {d},\n", .{result.statistics.hbond_count});
     try writer.print("    \"ss_bond_count\": {d}\n", .{result.statistics.ss_bond_count});
     try writer.writeAll("  },\n");
+
+    // Collect near-threshold residues for warnings
+    var near_threshold_count: u32 = 0;
+    for (result.residues) |res| {
+        if (isNearThreshold(&res)) {
+            near_threshold_count += 1;
+        }
+    }
+
+    // Warnings section (only if there are near-threshold residues)
+    if (near_threshold_count > 0) {
+        try writer.writeAll("  \"warnings\": {\n");
+        try writer.print("    \"near_threshold_count\": {d},\n", .{near_threshold_count});
+        try writer.writeAll("    \"near_threshold_residues\": [");
+        var first = true;
+        for (result.residues) |res| {
+            if (isNearThreshold(&res)) {
+                if (!first) try writer.writeAll(", ");
+                try writer.print("\"{s}:{d}\"", .{ res.getChainId(), res.seq_id });
+                first = false;
+            }
+        }
+        try writer.writeAll("],\n");
+        try writer.writeAll("    \"message\": \"These residues have H-bond energies within 0.01 kcal/mol of the -0.5 threshold. Secondary structure assignments may differ from mkdssp due to floating-point precision.\"\n");
+        try writer.writeAll("  },\n");
+    }
 
     // Residues
     try writer.writeAll("  \"residues\": [\n");
@@ -75,6 +145,16 @@ fn writeResidueJson(writer: anytype, res: *const Residue) !void {
     // Beta sheet info
     try writer.print("      \"sheet\": {d},\n", .{res.sheet});
     try writer.print("      \"strand\": {d},\n", .{res.strand});
+
+    // Threshold warning fields
+    const near_threshold = isNearThreshold(res);
+    const near_threshold_str: []const u8 = if (near_threshold) "true" else "false";
+    try writer.print("      \"near_threshold\": {s},\n", .{near_threshold_str});
+    if (getThresholdMargin(res)) |margin| {
+        try writer.print("      \"threshold_margin\": {d:.4},\n", .{margin});
+    } else {
+        try writer.writeAll("      \"threshold_margin\": null,\n");
+    }
 
     // Complete flag
     const complete_str: []const u8 = if (res.complete) "true" else "false";
@@ -336,4 +416,183 @@ test "writeLegacy - produces output" {
     const output = buf.items;
     try std.testing.expect(std.mem.indexOf(u8, output, "RESIDUE") != null);
     try std.testing.expect(output.len > 100);
+}
+
+test "writeJson - no warnings when no near-threshold residues" {
+    const allocator = std.testing.allocator;
+
+    var residues = [_]Residue{
+        // Residue with H-bond far from threshold (-2.0)
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 1,
+            .compound_id = .{ 'A', 'L', 'A', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .ala,
+            .secondary_structure = .alpha_helix,
+            .complete = true,
+            .hbond_acceptor = .{
+                .{ .residue_index = 0, .energy = -2.0 },
+                .{ .residue_index = null, .energy = 0.0 },
+            },
+        },
+    };
+
+    const result = DsspResult{
+        .residues = &residues,
+        .ss_bonds = &.{},
+        .statistics = .{ .total_residues = 1, .complete_residues = 1 },
+        .side_chain_storage = &.{},
+        .near_pairs = &.{},
+        .allocator = allocator,
+    };
+
+    var buf: std.ArrayListAligned(u8, null) = .empty;
+    defer buf.deinit(allocator);
+
+    try writeJson(buf.writer(allocator), &result);
+
+    const output = buf.items;
+
+    // Should NOT have warnings section when no near-threshold residues
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"warnings\":") == null);
+    // Should still have near_threshold field in residue
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": false") != null);
+}
+
+test "writeJson - near_threshold detection" {
+    const allocator = std.testing.allocator;
+
+    var residues = [_]Residue{
+        // Residue 0: No H-bonds - should NOT be near threshold
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 1,
+            .compound_id = .{ 'A', 'L', 'A', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .ala,
+            .secondary_structure = .alpha_helix,
+            .complete = true,
+        },
+        // Residue 1: H-bond at threshold (-0.500) - should be near threshold
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 2,
+            .compound_id = .{ 'G', 'L', 'Y', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .gly,
+            .secondary_structure = .alpha_helix,
+            .complete = true,
+            .hbond_acceptor = .{
+                .{ .residue_index = 0, .energy = -0.500 },
+                .{ .residue_index = null, .energy = 0.0 },
+            },
+        },
+        // Residue 2: H-bond far from threshold (-1.5) - should NOT be near threshold
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 3,
+            .compound_id = .{ 'S', 'E', 'R', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .ser,
+            .secondary_structure = .strand,
+            .complete = true,
+            .hbond_donor = .{
+                .{ .residue_index = 1, .energy = -1.5 },
+                .{ .residue_index = null, .energy = 0.0 },
+            },
+        },
+    };
+
+    const result = DsspResult{
+        .residues = &residues,
+        .ss_bonds = &.{},
+        .statistics = .{ .total_residues = 3, .complete_residues = 3 },
+        .side_chain_storage = &.{},
+        .near_pairs = &.{},
+        .allocator = allocator,
+    };
+
+    var buf: std.ArrayListAligned(u8, null) = .empty;
+    defer buf.deinit(allocator);
+
+    try writeJson(buf.writer(allocator), &result);
+
+    const output = buf.items;
+
+    // Should have warnings section with 1 near-threshold residue
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"warnings\":") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold_count\": 1") != null);
+
+    // Check that warnings list uses chain_id:seq_id format
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"A:2\"") != null);
+
+    // Check individual residue near_threshold fields
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": false") != null);
+}
+
+test "getThresholdMargin - edge cases" {
+    // No H-bonds
+    const res_no_hbonds = Residue{
+        .chain_id = .{ 'A', ' ', ' ', ' ' },
+        .chain_id_len = 1,
+        .seq_id = 1,
+        .compound_id = .{ 'A', 'L', 'A', ' ' },
+        .compound_id_len = 3,
+        .residue_type = .ala,
+        .secondary_structure = .loop,
+        .complete = true,
+    };
+    try std.testing.expect(getThresholdMargin(&res_no_hbonds) == null);
+    try std.testing.expect(!isNearThreshold(&res_no_hbonds));
+
+    // H-bond exactly at threshold (-0.5)
+    var res_at_threshold = Residue{
+        .chain_id = .{ 'A', ' ', ' ', ' ' },
+        .chain_id_len = 1,
+        .seq_id = 2,
+        .compound_id = .{ 'G', 'L', 'Y', ' ' },
+        .compound_id_len = 3,
+        .residue_type = .gly,
+        .secondary_structure = .alpha_helix,
+        .complete = true,
+    };
+    res_at_threshold.hbond_acceptor[0] = .{ .residue_index = 0, .energy = -0.500 };
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), getThresholdMargin(&res_at_threshold).?, 1e-6);
+    try std.testing.expect(isNearThreshold(&res_at_threshold));
+
+    // H-bond near threshold (-0.505)
+    var res_near_threshold = Residue{
+        .chain_id = .{ 'A', ' ', ' ', ' ' },
+        .chain_id_len = 1,
+        .seq_id = 3,
+        .compound_id = .{ 'S', 'E', 'R', ' ' },
+        .compound_id_len = 3,
+        .residue_type = .ser,
+        .secondary_structure = .strand,
+        .complete = true,
+    };
+    res_near_threshold.hbond_donor[0] = .{ .residue_index = 1, .energy = -0.505 };
+    try std.testing.expectApproxEqAbs(@as(f32, 0.005), getThresholdMargin(&res_near_threshold).?, 1e-6);
+    try std.testing.expect(isNearThreshold(&res_near_threshold));
+
+    // H-bond far from threshold (-2.0)
+    var res_far_threshold = Residue{
+        .chain_id = .{ 'A', ' ', ' ', ' ' },
+        .chain_id_len = 1,
+        .seq_id = 4,
+        .compound_id = .{ 'L', 'E', 'U', ' ' },
+        .compound_id_len = 3,
+        .residue_type = .leu,
+        .secondary_structure = .alpha_helix,
+        .complete = true,
+    };
+    res_far_threshold.hbond_acceptor[0] = .{ .residue_index = 2, .energy = -2.0 };
+    try std.testing.expectApproxEqAbs(@as(f32, 1.5), getThresholdMargin(&res_far_threshold).?, 1e-6);
+    try std.testing.expect(!isNearThreshold(&res_far_threshold));
 }
