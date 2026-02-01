@@ -50,3 +50,20 @@ find benchmarks/inputs -name "*.json" | head -100 | xargs ./benchmarks/scripts/c
   - `inputs/` - JSON structure files (~240k files)
   - `scripts/` - Python comparison tools
 - `plans/` - Implementation plans and notes
+
+## Known Limitations
+
+### Floating-Point Precision at Threshold Boundaries
+
+mkdssp との比較で、ごく稀に (5000ファイル中1件) H-bond エネルギーが閾値 (-0.5 kcal/mol) のちょうど境界にある残基で結果が異なる場合がある。
+
+**例**: 6yba の残基 2465, 2466, 2712
+
+**原因**: IEEE 754 浮動小数点の精度限界
+- C++: `-0.500500...` → 丸めて `-0.501` → 閾値通過
+- Zig: `-0.500499...` → 丸めて `-0.500` → 閾値通過せず
+- 差は約 1e-6 kcal/mol (f32 の精度限界)
+
+**影響**: 実用上は無視できるレベル (5,252,658 残基中 3 残基 = 0.00006%)
+
+詳細: `benchmarks/plans/adaptive-roaming-tarjan.md`

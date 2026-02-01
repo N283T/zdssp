@@ -24,11 +24,17 @@ const StructureType = types.StructureType;
 ///   Pattern IV:  bond(j, i) AND bond(i, j)
 pub fn testBridge(residues: []const Residue, i: u32, j: u32) BridgeType {
     const n: u32 = @intCast(residues.len);
-    if (i == 0 or j == 0 or i + 1 >= n or j + 1 >= n) return .none;
+    if (i == 0 or j == 0 or i + 1 >= n or j + 1 >= n) {
+        return .none;
+    }
 
     // Check chain continuity around both residues
-    if (!residue_mod.noChainBreak(residues, i - 1, i + 1)) return .none;
-    if (!residue_mod.noChainBreak(residues, j - 1, j + 1)) return .none;
+    if (!residue_mod.noChainBreak(residues, i - 1, i + 1)) {
+        return .none;
+    }
+    if (!residue_mod.noChainBreak(residues, j - 1, j + 1)) {
+        return .none;
+    }
 
     // Parallel patterns
     if ((hbond_mod.testBond(residues, i + 1, j) and hbond_mod.testBond(residues, j, i - 1)) or
@@ -84,6 +90,9 @@ const Bridge = struct {
     }
 
     /// Comparison for sorting: chain_id first, then iBegin()
+    /// This matches C++ dssp's bridge::operator<: `chainI < b.chainI or (chainI == b.chainI and i.front() < b.i.front())`
+    /// Note: C++ does NOT use a secondary sort key. When iBegin is equal, the order
+    /// depends on the sort algorithm's behavior with equal elements (not stable).
     fn lessThan(_: void, a: Bridge, b: Bridge) bool {
         const a_chain = a.chain_id[0..a.chain_id_len];
         const b_chain = b.chain_id[0..b.chain_id_len];
@@ -91,12 +100,7 @@ const Bridge = struct {
         if (chain_cmp != .eq) {
             return chain_cmp == .lt;
         }
-        if (a.iBegin() != b.iBegin()) {
-            return a.iBegin() < b.iBegin();
-        }
-        // Tiebreaker: sort by jBegin to ensure deterministic order
-        // This ensures bridges at the same i-position are ordered by j
-        return a.jBegin() < b.jBegin();
+        return a.iBegin() < b.iBegin();
     }
 };
 
@@ -195,12 +199,11 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
                 continue;
             }
 
-            // Skip if strictly overlapping on i-side (dssp.cpp:952-953)
-            // Using strict inequality (> and <) to allow bridges that share only an
-            // endpoint to be merged via bulge. This produces correct E/B assignments
-            // matching mkdssp, e.g., when a bridge at i=157 is followed by another
-            // bridge at i=157 with consecutive j, they can merge into a ladder.
-            if (iei > ibj and ibi < iej) {
+            // Skip if overlapping on i-side (dssp.cpp:952-953)
+            // Using non-strict inequality (>= and <=) to match dssp.cpp behavior.
+            // When two bridges share an i-endpoint (e.g., iei=3381 and ibj=3381),
+            // only the first one can be merged; the second is skipped.
+            if (iei >= ibj and ibi <= iej) {
                 bj += 1;
                 continue;
             }
@@ -497,27 +500,23 @@ test "bridgesLinked - no shared index" {
     try std.testing.expect(!bridgesLinked(&a, &b));
 }
 
-test "Bridge.lessThan - tiebreaker by jBegin when iBegin equal" {
+test "Bridge.lessThan - equal iBegin means equal (no tiebreaker)" {
     const allocator = std.testing.allocator;
 
-    // Bridge a: i=72, j=94
     var a = Bridge{ .bridge_type = .parallel };
     defer a.deinit(allocator);
     try a.i_indices.append(allocator, 72);
     try a.j_indices.append(allocator, 94);
 
-    // Bridge b: i=72, j=91 (same i, lower j)
     var b = Bridge{ .bridge_type = .parallel };
     defer b.deinit(allocator);
     try b.i_indices.append(allocator, 72);
     try b.j_indices.append(allocator, 91);
 
-    // b should come before a because jBegin(91) < jBegin(94)
-    try std.testing.expect(Bridge.lessThan({}, b, a));
+    // When iBegin is equal, no tiebreaker - both return false (equal)
+    // This matches C++ dssp's bridge::operator< which only uses chainI and i.front()
     try std.testing.expect(!Bridge.lessThan({}, a, b));
-
-    // Same bridge should return false (not less than itself)
-    try std.testing.expect(!Bridge.lessThan({}, a, a));
+    try std.testing.expect(!Bridge.lessThan({}, b, a));
 }
 
 test "Bridge.lessThan - primary sort by iBegin" {

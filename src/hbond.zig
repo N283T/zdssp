@@ -9,17 +9,44 @@ const HBond = types.HBond;
 const neighbor_list = @import("neighbor_list.zig");
 
 // ---------------------------------------------------------------------------
+// Distance calculation matching C++ behavior
+// ---------------------------------------------------------------------------
+
+/// Compute distance between two Vec3f32 points matching C++ mkdssp.
+///
+/// C++ computes: std::sqrt(distance_sq(a, b))
+/// where distance_sq returns float and std::sqrt(float) returns float.
+///
+/// The exact floating-point behavior depends on compiler flags and hardware.
+/// This pure f32 implementation provides consistent results that match
+/// C++ on most cases, with rare 1 ULP differences on threshold boundaries.
+fn distanceF32(a: Vec3f32, b: Vec3f32) f32 {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    const dist_sq: f32 = dx * dx + dy * dy + dz * dz;
+    return @sqrt(dist_sq);
+}
+
+// ---------------------------------------------------------------------------
 // H-bond energy calculation (dssp.cpp:726-776)
 // ---------------------------------------------------------------------------
 
 /// Calculate the H-bond energy between a donor and an acceptor residue.
 ///
-/// Formula: E = C * (1/d_HO - 1/d_HC + 1/d_NC - 1/d_NO)
+/// Formula: E = C/d_HO - C/d_HC + C/d_NC - C/d_NO
 /// where C = -27.888 kcal/mol·Å
+///
+/// Mixed precision to match C++ mkdssp exactly:
+/// - distance() returns float (f32)
+/// - distances stored in double (f64) via implicit cast
+/// - kCouplingConstant is float (f32) but promoted to f64 in calculation
+/// - calculation done in f64
+/// - result stored as f32
 ///
 /// Returns the energy (negative = favourable). Updates the donor/acceptor
 /// best-2 tracking arrays if this energy is better than existing bonds.
-pub fn calculateHBondEnergy(residues: []Residue, donor_idx: u32, acceptor_idx: u32) f64 {
+pub fn calculateHBondEnergy(residues: []Residue, donor_idx: u32, acceptor_idx: u32) f32 {
     const donor = &residues[donor_idx];
     const acceptor = &residues[acceptor_idx];
 
@@ -29,40 +56,52 @@ pub fn calculateHBondEnergy(residues: []Residue, donor_idx: u32, acceptor_idx: u
     // Same residue cannot form H-bond with itself
     if (donor_idx == acceptor_idx) return 0.0;
 
-    const d_ho: f64 = @floatCast(donor.h.distance(acceptor.o));
-    const d_hc: f64 = @floatCast(donor.h.distance(acceptor.c));
-    const d_nc: f64 = @floatCast(donor.n.distance(acceptor.c));
-    const d_no: f64 = @floatCast(donor.n.distance(acceptor.o));
+    // Compute distances
+    const d_ho: f64 = @floatCast(distanceF32(donor.h, acceptor.o));
+    const d_hc: f64 = @floatCast(distanceF32(donor.h, acceptor.c));
+    const d_nc: f64 = @floatCast(distanceF32(donor.n, acceptor.c));
+    const d_no: f64 = @floatCast(distanceF32(donor.n, acceptor.o));
 
     var energy: f64 = 0.0;
+
+    // kCouplingConstant is f32 (-27.888f) and gets promoted to f64 in each division
+    // Match C++ exactly: float / double for each term
+    const kC: f32 = types.kCouplingConstantF32;
 
     if (d_ho < types.kMinimalDistance or d_hc < types.kMinimalDistance or
         d_nc < types.kMinimalDistance or d_no < types.kMinimalDistance)
     {
-        energy = types.kMinHBondEnergy;
+        energy = types.kMinHBondEnergyF32;
     } else {
-        energy = types.kCouplingConstant *
-            (1.0 / d_ho - 1.0 / d_hc + 1.0 / d_nc - 1.0 / d_no);
+        // Match C++ formula structure exactly:
+        // result = kCouplingConstant / distanceHO - kCouplingConstant / distanceHC
+        //        + kCouplingConstant / distanceNC - kCouplingConstant / distanceNO;
+        // In C++, kCouplingConstant (float) is promoted to double at each division
+        energy = @as(f64, kC) / d_ho - @as(f64, kC) / d_hc + @as(f64, kC) / d_nc - @as(f64, kC) / d_no;
     }
 
     // Round to 3 decimal places (DSSP compatibility)
     energy = @round(energy * 1000.0) / 1000.0;
 
     // Clamp minimum
-    if (energy < types.kMinHBondEnergy) {
-        energy = types.kMinHBondEnergy;
+    if (energy < types.kMinHBondEnergyF32) {
+        energy = types.kMinHBondEnergyF32;
     }
+
+    // Convert to f32 for storage (matching C++ HBond struct which uses double,
+    // but we use f32 for memory efficiency - value is already rounded)
+    const energy_f32: f32 = @floatCast(energy);
 
     // Always record best-2 energies in tracking arrays, even weak ones.
     // C++ DSSP stores all computed energies, the threshold is only applied
     // when testing if a bond exists (testBond). This matches dssp.cpp:749-773.
-    updateHBondPair(&residues[donor_idx].hbond_acceptor, acceptor_idx, energy);
-    updateHBondPair(&residues[acceptor_idx].hbond_donor, donor_idx, energy);
+    updateHBondPair(&residues[donor_idx].hbond_acceptor, acceptor_idx, energy_f32);
+    updateHBondPair(&residues[acceptor_idx].hbond_donor, donor_idx, energy_f32);
 
-    return energy;
+    return energy_f32;
 }
 
-fn updateHBondPair(pair: *[2]HBond, partner_idx: u32, energy: f64) void {
+fn updateHBondPair(pair: *[2]HBond, partner_idx: u32, energy: f32) void {
     if (energy < pair[0].energy) {
         pair[1] = pair[0];
         pair[0] = .{ .residue_index = partner_idx, .energy = energy };
@@ -83,7 +122,7 @@ pub fn testBond(residues: []const Residue, donor_idx: u32, acceptor_idx: u32) bo
     const donor = &residues[donor_idx];
     for (donor.hbond_acceptor) |hb| {
         if (hb.residue_index) |idx| {
-            if (idx == acceptor_idx and hb.energy < types.kMaxHBondEnergy) {
+            if (idx == acceptor_idx and hb.energy < types.kMaxHBondEnergyF32) {
                 return true;
             }
         }
@@ -226,7 +265,7 @@ test "calculateHBondEnergy - proline returns zero" {
     };
 
     const energy = calculateHBondEnergy(&residues, 1, 0);
-    try std.testing.expectEqual(@as(f64, 0.0), energy);
+    try std.testing.expectEqual(@as(f32, 0.0), energy);
 }
 
 test "testBond - no bond" {
@@ -280,13 +319,13 @@ test "updateHBondPair - tracking best 2" {
     // First bond
     updateHBondPair(&pair, 5, -2.0);
     try std.testing.expectEqual(@as(?u32, 5), pair[0].residue_index);
-    try std.testing.expectEqual(@as(f64, -2.0), pair[0].energy);
+    try std.testing.expectEqual(@as(f32, -2.0), pair[0].energy);
 
     // Better bond
     updateHBondPair(&pair, 10, -3.0);
     try std.testing.expectEqual(@as(?u32, 10), pair[0].residue_index);
-    try std.testing.expectEqual(@as(f64, -3.0), pair[0].energy);
+    try std.testing.expectEqual(@as(f32, -3.0), pair[0].energy);
     // Previous best should be second
     try std.testing.expectEqual(@as(?u32, 5), pair[1].residue_index);
-    try std.testing.expectEqual(@as(f64, -2.0), pair[1].energy);
+    try std.testing.expectEqual(@as(f32, -2.0), pair[1].energy);
 }

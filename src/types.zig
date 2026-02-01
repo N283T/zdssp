@@ -113,20 +113,24 @@ pub fn Epsilon(comptime T: type) type {
 // Constants (from dssp.cpp lines 242-258)
 // ---------------------------------------------------------------------------
 
-/// Electrostatic coupling constant: -332 * 0.42 * 0.2 (kcal/mol * Å)
-pub const kCouplingConstant: f64 = -27.888;
-
 /// Maximum CA-CA distance for considering residue pairs (Å)
 pub const kMinimalCADistance: f32 = 9.0;
 
 /// Minimum valid distance for H-bond calculation (Å)
 pub const kMinimalDistance: f32 = 0.5;
 
+// H-bond energy constants (f32 to match C++ mkdssp floating-point behavior)
+// C++ uses float for coordinates and distance(), and kCouplingConstant is
+// declared as float (-27.888f). Using f32 ensures identical rounding behavior.
+
+/// Electrostatic coupling constant: -332 * 0.42 * 0.2 (kcal/mol * Å)
+pub const kCouplingConstantF32: f32 = -27.888;
+
 /// Minimum (worst) H-bond energy (kcal/mol)
-pub const kMinHBondEnergy: f64 = -9.9;
+pub const kMinHBondEnergyF32: f32 = -9.9;
 
 /// Threshold for an H-bond to exist (kcal/mol)
-pub const kMaxHBondEnergy: f64 = -0.5;
+pub const kMaxHBondEnergyF32: f32 = -0.5;
 
 /// Max C-N distance for peptide bond continuity (Å)
 pub const kMaxPeptideBondLength: f32 = 2.5;
@@ -262,7 +266,7 @@ pub const ResidueType = enum(u8) {
 
 pub const HBond = struct {
     residue_index: ?u32 = null,
-    energy: f64 = 0.0,
+    energy: f32 = 0.0,
 };
 
 // ---------------------------------------------------------------------------

@@ -68,9 +68,10 @@ pub fn calculateAlphaHelices(residues: []Residue, prefer_pi_helices: bool) void 
     }
 
     // Step 2: Assign alpha helices (need 2 consecutive starts → 4 residues)
+    // dssp.cpp:1168: for (uint32_t i = 1; i + 4 < inResidues.size(); ++i)
     if (n >= 5) {
         for (1..n) |i| {
-            if (i + 3 >= n) break;
+            if (i + 4 >= n) break; // Match dssp.cpp boundary
             if (residues[i].isHelixStart(.alpha) and residues[i - 1].isHelixStart(.alpha)) {
                 for (i..i + 4) |j| {
                     residues[j].secondary_structure = .alpha_helix;
@@ -80,9 +81,10 @@ pub fn calculateAlphaHelices(residues: []Residue, prefer_pi_helices: bool) void 
     }
 
     // Step 3: Assign 3/10 helices (only if not already assigned to sheets or alpha)
+    // dssp.cpp:1177: for (uint32_t i = 1; i + 3 < inResidues.size(); ++i)
     if (n >= 4) {
         for (1..n) |i| {
-            if (i + 2 >= n) break;
+            if (i + 3 >= n) break; // Match dssp.cpp boundary
             if (residues[i].isHelixStart(.helix_3_10) and residues[i - 1].isHelixStart(.helix_3_10)) {
                 var can_assign = true;
                 for (i..i + 3) |j| {
@@ -102,9 +104,10 @@ pub fn calculateAlphaHelices(residues: []Residue, prefer_pi_helices: bool) void 
     }
 
     // Step 4: Assign pi helices (only if not already assigned, unless prefer_pi)
+    // dssp.cpp:1191: for (uint32_t i = 1; i + 5 < inResidues.size(); ++i)
     if (n >= 6) {
         for (1..n) |i| {
-            if (i + 4 >= n) break;
+            if (i + 5 >= n) break; // Match dssp.cpp boundary
             if (residues[i].isHelixStart(.pi) and residues[i - 1].isHelixStart(.pi)) {
                 var can_assign = true;
                 for (i..i + 5) |j| {

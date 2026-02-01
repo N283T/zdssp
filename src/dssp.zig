@@ -195,6 +195,17 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 
     // Step 7: Find near pairs (spatial hash grid for O(N + pairs) instead of O(N²))
     const near_pairs = hbond_mod.findNearPairsOptimized(residues, allocator) catch return CalculateError.OutOfMemory;
+
+    // Sort pairs by (i, j) to match mkdssp's sequential order. This ensures
+    // consistent tie-breaking when multiple H-bonds have the same energy.
+    const PairComparator = struct {
+        fn lessThan(_: @This(), a: [2]u32, b: [2]u32) bool {
+            if (a[0] != b[0]) return a[0] < b[0];
+            return a[1] < b[1];
+        }
+    };
+    std.mem.sort([2]u32, near_pairs, PairComparator{}, PairComparator.lessThan);
+
     if (collect_timing) {
         const now = std.time.nanoTimestamp();
         timings.near_pairs_ns = @intCast(now - step_start);
@@ -342,7 +353,7 @@ fn collectStatistics(residues: []const Residue, ss_bonds: []const json_parser.SS
     // Count H-bonds
     for (residues) |res| {
         for (res.hbond_acceptor) |hb| {
-            if (hb.residue_index != null and hb.energy < types.kMaxHBondEnergy) {
+            if (hb.residue_index != null and hb.energy < types.kMaxHBondEnergyF32) {
                 stats.hbond_count += 1;
             }
         }
