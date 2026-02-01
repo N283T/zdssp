@@ -264,8 +264,8 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
     return files.toOwnedSlice(allocator);
 }
 
-/// Maximum file size for reading (100 MB)
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
+/// Maximum file size for reading (256 MB)
+const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
 /// Write batch timing data to JSON file (summary only, wall time)
 pub fn writeTimingJson(result: BatchResult, path: []const u8) !void {
