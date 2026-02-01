@@ -43,13 +43,24 @@ app = typer.Typer(help=__doc__)
 
 
 @dataclass
+class SSDiff:
+    """A single secondary structure difference."""
+
+    residue_id: str  # "chain:seq_id" format
+    compound_id: str
+    zig_ss: str
+    mkdssp_ss: str
+    near_threshold: bool
+
+
+@dataclass
 class ComparisonResult:
     """Result of comparing two DSSP outputs."""
 
     file: str
     residues: int
     ss_matches: int
-    ss_diffs: list[tuple[int, str, str, str]] = field(default_factory=list)
+    ss_diffs: list[SSDiff] = field(default_factory=list)
     acc_diffs: int = 0
     hbond_diffs: int = 0
     error: str | None = None
@@ -63,6 +74,16 @@ class ComparisonResult:
     @property
     def is_perfect(self) -> bool:
         return self.ss_matches == self.residues and self.error is None
+
+    @property
+    def near_threshold_diffs(self) -> int:
+        """Count of differences at near-threshold residues (expected)."""
+        return sum(1 for d in self.ss_diffs if d.near_threshold)
+
+    @property
+    def unexpected_diffs(self) -> int:
+        """Count of differences NOT at near-threshold residues (investigate)."""
+        return sum(1 for d in self.ss_diffs if not d.near_threshold)
 
 
 def get_binary_paths() -> tuple[Path, Path]:
@@ -116,9 +137,16 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
         )
 
     ss_matches = 0
-    ss_diffs: list[tuple[int, str, str, str]] = []
+    ss_diffs: list[SSDiff] = []
     acc_diffs = 0
     hbond_diffs = 0
+
+    # Build set of near-threshold residue indices for neighbor checking
+    # SS differences can propagate from nearby residues with threshold-boundary H-bonds
+    near_threshold_indices: set[int] = set()
+    for i, z in enumerate(zig_res):
+        if z.get("near_threshold", False):
+            near_threshold_indices.add(i)
 
     for i, (z, m) in enumerate(zip(zig_res, mkdssp_res, strict=True)):
         # Secondary structure
@@ -127,7 +155,28 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
         if z_ss == m_ss:
             ss_matches += 1
         else:
-            ss_diffs.append((i, z.get("compound_id", "?"), z_ss, m_ss))
+            chain_id = z.get("chain_id", "?")
+            seq_id = z.get("seq_id", i)
+            residue_id = f"{chain_id}:{seq_id}"
+
+            # Check if this residue OR any neighbor within ±5 residues is near-threshold
+            # H-bond patterns (i+3, i+4, i+5 for helices) can propagate differences
+            is_near_threshold = z.get("near_threshold", False)
+            if not is_near_threshold:
+                for offset in range(-5, 6):
+                    if (i + offset) in near_threshold_indices:
+                        is_near_threshold = True
+                        break
+
+            ss_diffs.append(
+                SSDiff(
+                    residue_id=residue_id,
+                    compound_id=z.get("compound_id", "?"),
+                    zig_ss=z_ss,
+                    mkdssp_ss=m_ss,
+                    near_threshold=is_near_threshold,
+                )
+            )
 
         # Accessibility (allow 10% difference)
         z_acc = z.get("accessibility", 0)
@@ -447,23 +496,51 @@ def compare(
     # Show files with differences
     diff_results = [r for r in results if not r.is_perfect and not r.error]
     if diff_results:
+        # Calculate totals for near-threshold vs unexpected
+        total_near_threshold = sum(r.near_threshold_diffs for r in diff_results)
+        total_unexpected = sum(r.unexpected_diffs for r in diff_results)
+
         console.print(
             f"\n[yellow]{len(diff_results)} files with SS differences:[/yellow]"
         )
         for r in diff_results[:20]:
-            console.print(
-                f"  {r.file}: {r.ss_match_rate:.1f}% "
-                f"({r.residues - r.ss_matches} diffs)"
-            )
+            # Show file summary with breakdown
+            near_th = r.near_threshold_diffs
+            unexpected = r.unexpected_diffs
+            if unexpected > 0:
+                status = f"[red]{unexpected} unexpected[/red]"
+                if near_th > 0:
+                    status += f", {near_th} near-threshold"
+            else:
+                status = f"[dim]{near_th} near-threshold[/dim]"
+
+            console.print(f"  {r.file}: {r.ss_match_rate:.1f}% ({status})")
             if verbose and r.ss_diffs:
-                for seq_id, comp_id, z_ss, m_ss in r.ss_diffs[:5]:
+                for diff in r.ss_diffs[:5]:
+                    if diff.near_threshold:
+                        marker = "[dim]⚠️ near threshold[/dim]"
+                    else:
+                        marker = "[red]❌ unexpected[/red]"
                     console.print(
-                        f"    Res {seq_id} ({comp_id}): zig={z_ss!r}, mkdssp={m_ss!r}"
+                        f"    Res {diff.residue_id} ({diff.compound_id}): "
+                        f"zig={diff.zig_ss!r}, mkdssp={diff.mkdssp_ss!r} {marker}"
                     )
                 if len(r.ss_diffs) > 5:
                     console.print(f"    ... and {len(r.ss_diffs) - 5} more")
         if len(diff_results) > 20:
             console.print(f"  ... and {len(diff_results) - 20} more files")
+
+        # Summary of difference types
+        console.print()
+        if total_unexpected > 0:
+            console.print(
+                f"  [red]Unexpected differences: {total_unexpected}[/red] (investigate)"
+            )
+        if total_near_threshold > 0:
+            console.print(
+                f"  [dim]Near-threshold differences: {total_near_threshold}[/dim] "
+                "(floating-point precision)"
+            )
 
     # Show errors
     error_results = [r for r in results if r.error]
