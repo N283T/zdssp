@@ -195,8 +195,12 @@ pub fn calculateBetaSheets(residues: []Residue, pairs: [][2]u32, allocator: Allo
                 continue;
             }
 
-            // Skip if overlapping on i-side
-            if (iei >= ibj and ibi <= iej) {
+            // Skip if strictly overlapping on i-side (dssp.cpp:952-953)
+            // Using strict inequality (> and <) to allow bridges that share only an
+            // endpoint to be merged via bulge. This produces correct E/B assignments
+            // matching mkdssp, e.g., when a bridge at i=157 is followed by another
+            // bridge at i=157 with consecutive j, they can merge into a ladder.
+            if (iei > ibj and ibi < iej) {
                 bj += 1;
                 continue;
             }
