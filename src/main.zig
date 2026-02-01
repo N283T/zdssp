@@ -8,8 +8,8 @@ const pdb_parser = dssp_zig.pdb_parser;
 const batch = dssp_zig.batch;
 const gzip = dssp_zig.gzip;
 
-/// Maximum file size for reading (100 MB)
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
+/// Maximum file size for reading (256 MB)
+const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
 /// Write timing data to JSON file for single file mode
 fn writeTimingJson(

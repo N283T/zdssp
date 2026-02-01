@@ -36,8 +36,8 @@ const SideChainAtom = residue_mod.SideChainAtom;
 const SSBond = json_parser.SSBond;
 const ParseResult = json_parser.ParseResult;
 
-/// Maximum file size for reading (100 MB)
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
+/// Maximum file size for reading (256 MB)
+const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
 /// Error types for mmCIF parsing
 pub const ParseError = error{
