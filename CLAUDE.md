@@ -61,20 +61,33 @@ mkdssp との比較で、ごく稀に H-bond エネルギーが閾値 (-0.5 kcal
 - 6yba: 3残基 (H-bond閾値)
 - 4bpx, 6j4w, 7vs5: 各1残基 (H-bond閾値)
 - 6oig: 1残基 (UNK残基のエネルギー差)
-- 6uwi: 1残基 (ラダーマージのオーバーラップ処理)
+- 6uwi: 1残基 (ブリッジソート順 - 下記参照)
 
 **原因**: IEEE 754 浮動小数点の精度限界 + ハード閾値設計
 - DSSP: `energy < -0.5` で「H-bond存在」を二値判定
 - -0.5001 vs -0.4999 で結果が反転
 - 0.001 kcal/mol の差は実験精度 (~0.1 kcal/mol) より遥かに小さい
 
-**設計上の問題**: DSSPアルゴリズム自体の限界
-- 閾値ベースの判定は本質的に不連続
-- 任意精度演算以外では完全一致は不可能
-- オリジナルDSSP (Kabsch & Sander 1983) からの仕様
+### Deterministic Bridge Sorting (dssp-zig 独自改良)
+
+mkdssp のブリッジソートは `(chain, iBegin)` のみで比較し、iBegin が同じ場合の順序が不定。
+dssp-zig は決定的な結果を保証するため、タイブレーカーを追加:
+
+```
+ソート順: chain → iBegin → size (降順) → jBegin
+```
+
+**設計意図**:
+- 大きいブリッジを先に処理 → より大きなラダーを形成しやすい
+- 結果が常に決定的 (ソートアルゴリズムに依存しない)
+
+**mkdssp との差分** (6uwi):
+- 6uwi の残基 13643 は mkdssp='E', dssp-zig='B'
+- mkdssp の 'E' は不定ソート順による偶然の結果
+- dssp-zig は大きいブリッジ優先で一貫した 'B' を出力
 
 **影響**: 実用上は無視できる
 - シート/ストランド構造は正しく検出
 - 生物学的解釈に影響なし
 
-詳細: `plans/remaining-ss-differences.md`
+詳細: `docs/MKDSSP_COMPATIBILITY.md`

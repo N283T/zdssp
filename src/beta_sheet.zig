@@ -89,10 +89,15 @@ const Bridge = struct {
         return if (self.j_indices.items.len > 0) self.j_indices.items[self.j_indices.items.len - 1] else 0;
     }
 
-    /// Comparison for sorting: chain_id first, then iBegin()
-    /// This matches C++ dssp's bridge::operator<: `chainI < b.chainI or (chainI == b.chainI and i.front() < b.i.front())`
-    /// Note: C++ does NOT use a secondary sort key. When iBegin is equal, the order
-    /// depends on the sort algorithm's behavior with equal elements (not stable).
+    /// Comparison for sorting bridges.
+    ///
+    /// Sort order: chain_id → iBegin → size (descending) → jBegin
+    ///
+    /// Note: C++ dssp only uses (chain, iBegin) with no tiebreaker, making the sort
+    /// order undefined for bridges with equal iBegin. This implementation adds
+    /// deterministic tiebreakers to ensure consistent results:
+    ///   - Larger bridges first (more likely to form extended ladders)
+    ///   - jBegin as final tiebreaker for complete determinism
     fn lessThan(_: void, a: Bridge, b: Bridge) bool {
         const a_chain = a.chain_id[0..a.chain_id_len];
         const b_chain = b.chain_id[0..b.chain_id_len];
@@ -100,7 +105,15 @@ const Bridge = struct {
         if (chain_cmp != .eq) {
             return chain_cmp == .lt;
         }
-        return a.iBegin() < b.iBegin();
+        if (a.iBegin() != b.iBegin()) {
+            return a.iBegin() < b.iBegin();
+        }
+        // Tiebreaker 1: larger bridges first (prefer merging bigger structures)
+        if (a.i_indices.items.len != b.i_indices.items.len) {
+            return a.i_indices.items.len > b.i_indices.items.len;
+        }
+        // Tiebreaker 2: jBegin for complete determinism
+        return a.jBegin() < b.jBegin();
     }
 };
 
@@ -500,7 +513,7 @@ test "bridgesLinked - no shared index" {
     try std.testing.expect(!bridgesLinked(&a, &b));
 }
 
-test "Bridge.lessThan - equal iBegin means equal (no tiebreaker)" {
+test "Bridge.lessThan - equal iBegin uses jBegin as tiebreaker" {
     const allocator = std.testing.allocator;
 
     var a = Bridge{ .bridge_type = .parallel };
@@ -513,10 +526,32 @@ test "Bridge.lessThan - equal iBegin means equal (no tiebreaker)" {
     try b.i_indices.append(allocator, 72);
     try b.j_indices.append(allocator, 91);
 
-    // When iBegin is equal, no tiebreaker - both return false (equal)
-    // This matches C++ dssp's bridge::operator< which only uses chainI and i.front()
-    try std.testing.expect(!Bridge.lessThan({}, a, b));
-    try std.testing.expect(!Bridge.lessThan({}, b, a));
+    // Same iBegin (72) and same size (1), so use jBegin as tiebreaker
+    // b.jBegin (91) < a.jBegin (94), so b comes before a
+    try std.testing.expect(!Bridge.lessThan({}, a, b)); // a is NOT less than b
+    try std.testing.expect(Bridge.lessThan({}, b, a));  // b IS less than a
+}
+
+test "Bridge.lessThan - equal iBegin uses size as first tiebreaker" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: i=[72,73] (size=2), j=[94]
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    try a.i_indices.append(allocator, 72);
+    try a.i_indices.append(allocator, 73);
+    try a.j_indices.append(allocator, 94);
+
+    // Bridge b: i=[72] (size=1), j=[91]
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    try b.i_indices.append(allocator, 72);
+    try b.j_indices.append(allocator, 91);
+
+    // Same iBegin (72), but a has larger size (2 > 1)
+    // Larger bridges come first, so a < b
+    try std.testing.expect(Bridge.lessThan({}, a, b));  // a IS less than b (larger first)
+    try std.testing.expect(!Bridge.lessThan({}, b, a)); // b is NOT less than a
 }
 
 test "Bridge.lessThan - primary sort by iBegin" {
