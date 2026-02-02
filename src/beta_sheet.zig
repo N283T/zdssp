@@ -573,3 +573,27 @@ test "Bridge.lessThan - primary sort by iBegin" {
     try std.testing.expect(Bridge.lessThan({}, a, b));
     try std.testing.expect(!Bridge.lessThan({}, b, a));
 }
+
+test "Bridge.lessThan - chain_id takes precedence over all other keys" {
+    const allocator = std.testing.allocator;
+
+    // Bridge a: chain='B', i=10
+    var a = Bridge{ .bridge_type = .parallel };
+    defer a.deinit(allocator);
+    a.chain_id[0] = 'B';
+    a.chain_id_len = 1;
+    try a.i_indices.append(allocator, 10);
+    try a.j_indices.append(allocator, 20);
+
+    // Bridge b: chain='A', i=10 (same iBegin, but lower chain)
+    var b = Bridge{ .bridge_type = .parallel };
+    defer b.deinit(allocator);
+    b.chain_id[0] = 'A';
+    b.chain_id_len = 1;
+    try b.i_indices.append(allocator, 10);
+    try b.j_indices.append(allocator, 20);
+
+    // Chain 'A' < 'B', so b comes before a regardless of other keys
+    try std.testing.expect(!Bridge.lessThan({}, a, b)); // a is NOT less than b
+    try std.testing.expect(Bridge.lessThan({}, b, a));  // b IS less than a
+}
