@@ -178,27 +178,35 @@ See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for detailed performance analysis
 
 ## Compatibility with mkdssp
 
-dssp-zig produces results that are **99.99%+ identical** to the reference C++ implementation (mkdssp). In extensive testing across ~150,000 residues, only 8 residues showed differences (0.005%).
+dssp-zig produces results that are **99.99%+ identical** to the reference C++ implementation (mkdssp). In extensive testing across ~5 million residues, only 8 residues showed differences (0.00015%).
 
-### Floating-Point Precision at Thresholds
+### Known Differences
 
-All differences occur at the **-0.5 kcal/mol H-bond energy threshold**. The DSSP algorithm uses a hard cutoff: `energy < -0.5` means "bond exists". When computed energy falls exactly at this boundary (e.g., -0.5001 vs -0.5000), tiny floating-point rounding differences between implementations can flip the result.
+| Category | Cause | Impact |
+|----------|-------|--------|
+| H-bond threshold | Floating-point precision at -0.5 kcal/mol boundary | H↔T, E↔B differences |
+| Bridge sorting | dssp-zig uses deterministic tiebreakers (see below) | E↔B in rare edge cases |
 
-**Why this happens:**
-- H-bond energy calculation involves multiple divisions and one rounding step
-- IEEE 754 f32 has ~7 significant digits; accumulation of rounding differs by ~1 ULP
-- A 0.001 kcal/mol difference is far below experimental accuracy (~0.1 kcal/mol)
+### Deterministic Bridge Sorting (dssp-zig improvement)
 
-**Impact:**
-- Affects ~0.005% of residues in edge cases
-- Usually manifests as H↔T (helix vs turn) or E↔B (strand vs bridge) differences
-- Sheet/strand structural assignment remains identical
-- No impact on biological interpretation
+mkdssp's bridge comparison uses only `(chain, iBegin)` with **no tiebreaker** for equal keys, making results dependent on the sort algorithm's behavior with equal elements.
 
-This is a fundamental limitation of threshold-based algorithms with floating-point arithmetic, not a bug in either implementation.
+dssp-zig adds deterministic tiebreakers for reproducible results:
+
+```
+Sort order: chain → iBegin → size (descending) → jBegin
+```
+
+**Design rationale:**
+- Larger bridges are processed first → more likely to form extended ladders
+- Results are always deterministic, regardless of sort algorithm implementation
+- mkdssp's results can vary between compilers/platforms; dssp-zig's are consistent
+
+See [docs/MKDSSP_COMPATIBILITY.md](docs/MKDSSP_COMPATIBILITY.md) for detailed technical analysis.
 
 ## Documentation
 
+- [MKDSSP_COMPATIBILITY.md](docs/MKDSSP_COMPATIBILITY.md) - Detailed mkdssp compatibility analysis
 - [PERFORMANCE.md](docs/PERFORMANCE.md) - Performance characteristics and optimization details
 - [SIMD_IMPLEMENTATION.md](docs/SIMD_IMPLEMENTATION.md) - SIMD implementation notes
 
