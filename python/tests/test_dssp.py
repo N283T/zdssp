@@ -1,18 +1,18 @@
-"""Tests for dssp-zig Python bindings."""
+"""Tests for zdssp Python bindings."""
 
 import shutil
 from pathlib import Path
 
 import pytest
 
-from dssp_zig import (
+from zdssp import (
     BatchResult,
     DsspResult,
     calculate,
     calculate_batch,
     calculate_from_file,
 )
-from dssp_zig.types import Angles, FileResult, HBond, Residue, Statistics
+from zdssp.types import Angles, FileResult, HBond, Residue, Statistics
 
 # Path to test data (relative to repo root)
 TEST_DATA_DIR = Path(__file__).parent.parent.parent / "test_data"
@@ -230,7 +230,7 @@ class TestExecutableNotFound:
         with pytest.raises(FileNotFoundError):
             calculate_from_file(
                 TEST_DATA_DIR / "1CRN.cif",
-                executable="/nonexistent/path/dssp_zig",
+                executable="/nonexistent/path/zdssp",
             )
 
     def test_input_file_not_found(self) -> None:

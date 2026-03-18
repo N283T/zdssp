@@ -44,7 +44,7 @@ Both cases involve:
 **6uwi (Res 13643 THR): Zig='B', mkdssp='E'**
 - No H-bond differences around residue
 - Both agree on sheet=31, strand=125
-- Difference due to dssp-zig's deterministic sorting (see below)
+- Difference due to zdssp's deterministic sorting (see below)
 
 **Root cause analysis (6uwi)** - Deterministic Bridge Sorting:
 
@@ -61,9 +61,9 @@ bool operator<(const bridge &b) const {
 }
 ```
 
-**dssp-zig uses deterministic tiebreakers** (larger bridges first):
+**zdssp uses deterministic tiebreakers** (larger bridges first):
 ```zig
-// Zig dssp-zig - deterministic order
+// Zig zdssp - deterministic order
 fn lessThan(_: void, a: Bridge, b: Bridge) bool {
     // 1. chain
     // 2. iBegin
@@ -73,10 +73,10 @@ fn lessThan(_: void, a: Bridge, b: Bridge) bool {
 ```
 
 **Result**:
-- **dssp-zig**: Bridge A (size=2) comes first → merges with C → Bridge B overlaps → 13643 gets 'B'
+- **zdssp**: Bridge A (size=2) comes first → merges with C → Bridge B overlaps → 13643 gets 'B'
 - **mkdssp**: Order undefined → in this case B came first → 13643 gets 'E'
 
-dssp-zig's 'B' is the **intended result** of the deterministic "larger bridges first" strategy.
+zdssp's 'B' is the **intended result** of the deterministic "larger bridges first" strategy.
 
 **Verdict**: **Edge case** - UNK residue handling and ladder merge logic differences.
 
@@ -104,9 +104,9 @@ dssp-zig's 'B' is the **intended result** of the deterministic "larger bridges f
    - Only affects isolated bridge ('B') vs strand ('E') label
 
 3. **1 case (20%)**: Deterministic sorting design decision (6uwi)
-   - dssp-zig intentionally uses "larger bridges first" tiebreaker
+   - zdssp intentionally uses "larger bridges first" tiebreaker
    - mkdssp's result was accidental due to undefined sort order
-   - dssp-zig's result is reproducible and consistent
+   - zdssp's result is reproducible and consistent
 
 **Impact**: 5 residues out of ~130,000 tested (0.004%)
 
@@ -129,11 +129,11 @@ dssp-zig's 'B' is the **intended result** of the deterministic "larger bridges f
    - Difference is only in labeling edge residues
    - Sheet and strand numbers match
 
-4. **Deterministic bridge sorting (6uwi)** - dssp-zig improvement:
+4. **Deterministic bridge sorting (6uwi)** - zdssp improvement:
    - mkdssp's bridge comparison has no tiebreaker for equal iBegin → undefined order
-   - dssp-zig adds deterministic tiebreakers: `chain → iBegin → size (desc) → jBegin`
+   - zdssp adds deterministic tiebreakers: `chain → iBegin → size (desc) → jBegin`
    - "Larger bridges first" strategy ensures consistent, reproducible results
-   - mkdssp's 'E' for 6uwi was accidental; dssp-zig's 'B' is intentional
+   - mkdssp's 'E' for 6uwi was accidental; zdssp's 'B' is intentional
    - The underlying structure (sheet, strand) is correctly detected in both cases
 
 ---

@@ -1,4 +1,4 @@
-# DSSP-Zig Benchmarks
+# zdssp Benchmarks
 
 Benchmark infrastructure for measuring DSSP calculation performance.
 
@@ -6,7 +6,7 @@ Benchmark infrastructure for measuring DSSP calculation performance.
 
 This benchmark suite measures pure DSSP calculation time by:
 1. Pre-generating minimal JSON files from PDB/mmCIF structures
-2. Running dssp_zig with `--timing` to measure calculation only
+2. Running zdssp with `--timing` to measure calculation only
 3. Parsing timing output for statistical analysis
 
 ## Setup
@@ -115,7 +115,7 @@ The benchmark JSON format contains minimal data for DSSP calculation:
 
 ## Timing Output Format
 
-Both dssp_zig and mkdssp output timing to stderr:
+Both zdssp and mkdssp output timing to stderr:
 
 ```
 TIMING: residues=N parse_ms=X.XXX calc_total_ms=X.XXX ...

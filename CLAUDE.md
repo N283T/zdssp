@@ -1,4 +1,4 @@
-# dssp-zig
+# zdssp
 
 Zig implementation of the DSSP algorithm for protein secondary structure assignment.
 
@@ -68,10 +68,10 @@ mkdssp との比較で、ごく稀に H-bond エネルギーが閾値 (-0.5 kcal
 - -0.5001 vs -0.4999 で結果が反転
 - 0.001 kcal/mol の差は実験精度 (~0.1 kcal/mol) より遥かに小さい
 
-### Deterministic Bridge Sorting (dssp-zig 独自改良)
+### Deterministic Bridge Sorting (zdssp 独自改良)
 
 mkdssp のブリッジソートは `(chain, iBegin)` のみで比較し、iBegin が同じ場合の順序が不定。
-dssp-zig は決定的な結果を保証するため、タイブレーカーを追加:
+zdssp は決定的な結果を保証するため、タイブレーカーを追加:
 
 ```
 ソート順: chain → iBegin → size (降順) → jBegin
@@ -82,9 +82,9 @@ dssp-zig は決定的な結果を保証するため、タイブレーカーを�
 - 結果が常に決定的 (ソートアルゴリズムに依存しない)
 
 **mkdssp との差分** (6uwi):
-- 6uwi の残基 13643 は mkdssp='E', dssp-zig='B'
+- 6uwi の残基 13643 は mkdssp='E', zdssp='B'
 - mkdssp の 'E' は不定ソート順による偶然の結果
-- dssp-zig は大きいブリッジ優先で一貫した 'B' を出力
+- zdssp は大きいブリッジ優先で一貫した 'B' を出力
 
 **影響**: 実用上は無視できる
 - シート/ストランド構造は正しく検出

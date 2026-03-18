@@ -2,7 +2,7 @@
 
 ## Problem
 
-dssp_zig と mkdssp で二次構造の B (isolated bridge) vs E (extended strand) の判定に差異がある。
+zdssp と mkdssp で二次構造の B (isolated bridge) vs E (extended strand) の判定に差異がある。
 
 10ファイルのテストで約94%の一致率。差異は主にβ構造の分類。
 
@@ -17,7 +17,7 @@ std::ranges::sort(bridges, std::less<>());
 // chainI → i.front() の順でソート
 ```
 
-**dssp_zig** (beta_sheet.zig):
+**zdssp** (beta_sheet.zig):
 - ソートなし
 - pairs の処理順序に依存してブリッジを作成
 
@@ -30,7 +30,7 @@ NoChainBreak(inResidues[std::min(jbi, jbj)], inResidues[std::max(jei, jej)]) == 
 ```
 マージ対象の全範囲でチェーンブレイクがないことを確認。
 
-**dssp_zig**:
+**zdssp**:
 - bulge マージ時にこのチェックがない
 
 ## Fix Plan

@@ -41,12 +41,12 @@ To benchmark, compare:
 # Before (scalar)
 git checkout <before-commit>
 zig build -Doptimize=ReleaseFast
-hyperfine './zig-out/bin/dssp-zig <large-protein.pdb>'
+hyperfine './zig-out/bin/zdssp <large-protein.pdb>'
 
 # After (SIMD)
 git checkout <current-commit>
 zig build -Doptimize=ReleaseFast
-hyperfine './zig-out/bin/dssp-zig <large-protein.pdb>'
+hyperfine './zig-out/bin/zdssp <large-protein.pdb>'
 ```
 
 ## Implementation Details

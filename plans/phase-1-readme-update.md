@@ -13,7 +13,7 @@ Update README.md to document batch processing mode and Python bindings.
   - Document `--n-threads` flag
   - Add usage examples for batch mode
 - [x] Add Python bindings section
-  - Document installation (`pip install dssp-zig`)
+  - Document installation (`pip install zdssp`)
   - Document `calculate_from_file()` function
   - Document `calculate()` function
   - Document `calculate_batch()` function

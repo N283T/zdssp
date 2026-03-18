@@ -1,4 +1,4 @@
-"""CLI wrapper for dssp-zig."""
+"""CLI wrapper for zdssp."""
 
 from __future__ import annotations
 
@@ -14,17 +14,17 @@ from .types import BatchResult, DsspResult, FileResult
 
 
 def _find_executable() -> str:
-    """Find the dssp_zig executable."""
+    """Find the zdssp executable."""
     # Check if in PATH
-    exe = shutil.which("dssp_zig")
+    exe = shutil.which("zdssp")
     if exe:
         return exe
 
     # Check common locations relative to this package
     package_dir = Path(__file__).parent
     candidates = [
-        package_dir / "bin" / "dssp_zig",  # Bundled binary
-        package_dir.parent.parent / "zig-out" / "bin" / "dssp_zig",  # Dev build
+        package_dir / "bin" / "zdssp",  # Bundled binary
+        package_dir.parent.parent / "zig-out" / "bin" / "zdssp",  # Dev build
     ]
 
     for candidate in candidates:
@@ -32,9 +32,9 @@ def _find_executable() -> str:
             return str(candidate)
 
     raise FileNotFoundError(
-        "dssp_zig executable not found. "
+        "zdssp executable not found. "
         "Please ensure it is installed and in your PATH, "
-        "or build it with 'zig build' in the dssp-zig directory."
+        "or build it with 'zig build' in the zdssp directory."
     )
 
 
@@ -56,7 +56,7 @@ def calculate_from_file(
         no_accessibility: Skip accessibility calculation.
         pp_stretch: PP-II helix stretch length (2 or 3, default: 3).
         n_threads: Number of threads (0=auto, 1=single, default: 0).
-        executable: Path to dssp_zig executable (auto-detected if None).
+        executable: Path to zdssp executable (auto-detected if None).
 
     Returns:
         DsspResult with secondary structure assignments.
@@ -111,7 +111,7 @@ def calculate(
         no_accessibility: Skip accessibility calculation.
         pp_stretch: PP-II helix stretch length (2 or 3, default: 3).
         n_threads: Number of threads (0=auto, 1=single, default: 0).
-        executable: Path to dssp_zig executable (auto-detected if None).
+        executable: Path to zdssp executable (auto-detected if None).
 
     Returns:
         DsspResult with secondary structure assignments.
@@ -182,7 +182,7 @@ def calculate_batch(
         parallelism: Parallelism strategy ('file' or 'residue').
         recursive: Recursively scan subdirectories.
         quiet: Suppress progress output.
-        executable: Path to dssp_zig executable (auto-detected if None).
+        executable: Path to zdssp executable (auto-detected if None).
 
     Returns:
         BatchResult with results for all files.

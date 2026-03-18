@@ -204,7 +204,7 @@ def parse_threads(threads_str: str) -> list[int]:
 
 
 def parse_timing_json(json_path: Path) -> TimingResult | None:
-    """Parse timing output from dssp_zig --timing-json."""
+    """Parse timing output from zdssp --timing-json."""
     try:
         with open(json_path) as f:
             data = json.load(f)
@@ -248,7 +248,7 @@ def get_binary_path(tool: str) -> Path:
     root = Path(__file__).parent.parent.parent
 
     if tool == "zig":
-        return root / "zig-out" / "bin" / "dssp_zig"
+        return root / "zig-out" / "bin" / "zdssp"
     elif tool == "mkdssp":
         return root / "benchmarks" / "external" / "dssp-bench" / "build" / "mkdssp"
     else:
@@ -274,10 +274,10 @@ def run_zig(
     n_threads: int = 1,
     output_path: Path | None = None,
 ) -> TimingResult | None:
-    """Run dssp_zig benchmark. Returns TimingResult or None on failure."""
+    """Run zdssp benchmark. Returns TimingResult or None on failure."""
     binary = get_binary_path("zig")
     if not binary.exists():
-        raise FileNotFoundError(f"dssp_zig binary not found: {binary}")
+        raise FileNotFoundError(f"zdssp binary not found: {binary}")
 
     cmd = [
         str(binary),

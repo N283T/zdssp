@@ -1,7 +1,7 @@
 [project]
-name = "dssp-zig-benchmarks"
+name = "zdssp-benchmarks"
 version = "0.1.0"
-description = "Benchmark tools for dssp-zig"
+description = "Benchmark tools for zdssp"
 requires-python = ">=3.10"
 dependencies = []
 

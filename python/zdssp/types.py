@@ -195,7 +195,7 @@ class BatchResult:
     total_time_ms: float
     file_results: tuple[FileResult, ...]
     results: dict[str, DsspResult]  # filename -> DsspResult for successful files
-    stderr: str | None = None  # Captured stderr from dssp_zig process
+    stderr: str | None = None  # Captured stderr from zdssp process
 
     @property
     def throughput(self) -> float:

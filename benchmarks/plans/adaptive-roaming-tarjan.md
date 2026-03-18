@@ -125,7 +125,7 @@ pub fn testBond(residues: []const Residue, donor_idx: u32, acceptor_idx: u32) bo
 2. テスト: `zig build test --summary all`
 3. 6yba での比較:
    ```bash
-   ./zig-out/bin/dssp_zig benchmarks/inputs/6yba.json -o /tmp/6yba_zig.json
+   ./zig-out/bin/zdssp benchmarks/inputs/6yba.json -o /tmp/6yba_zig.json
    ./benchmarks/external/dssp-bench/build/mkdssp benchmarks/inputs/6yba.json --output-format json /tmp/6yba_mkdssp.json
    python benchmarks/scripts/compare.py benchmarks/inputs/6yba.json -v
    ```

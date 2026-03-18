@@ -166,7 +166,7 @@ class TestGetBinaryPath:
     def test_zig_path(self) -> None:
         """Test getting zig binary path."""
         path = get_binary_path("zig")
-        assert path.name == "dssp_zig"
+        assert path.name == "zdssp"
         assert "zig-out" in str(path)
 
     def test_mkdssp_path(self) -> None:

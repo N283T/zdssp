@@ -50,7 +50,7 @@ const MAX_FILE_SIZE = 256 * 1024 * 1024;
 2. Run tests: `zig build test --summary all`
 3. Test with one of the large files:
    ```bash
-   ./zig-out/bin/dssp-zig benchmarks/inputs/9fqr.json
+   ./zig-out/bin/zdssp benchmarks/inputs/9fqr.json
    ```
 
 ---

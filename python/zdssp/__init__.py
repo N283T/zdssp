@@ -1,4 +1,4 @@
-"""dssp-zig: Python bindings for DSSP secondary structure assignment."""
+"""zdssp: Python bindings for DSSP secondary structure assignment."""
 
 from .dssp import calculate, calculate_batch, calculate_from_file
 from .types import (

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare dssp-zig output with reference C++ DSSP output.
+"""Compare zdssp output with reference C++ DSSP output.
 
 Usage:
     python3 scripts/compare_dssp.py reference.dssp test.dssp
@@ -138,10 +138,15 @@ def extract_angles(filepath: str) -> list[dict]:
                 alpha = float(line[107:115].strip())
                 phi = float(line[116:122].strip())
                 psi = float(line[123:129].strip())
-                angles.append({
-                    "tco": tco, "kappa": kappa, "alpha": alpha,
-                    "phi": phi, "psi": psi,
-                })
+                angles.append(
+                    {
+                        "tco": tco,
+                        "kappa": kappa,
+                        "alpha": alpha,
+                        "phi": phi,
+                        "psi": psi,
+                    }
+                )
             except (ValueError, IndexError):
                 angles.append(None)
 
@@ -285,7 +290,9 @@ def main():
     print(f"Test      ({len(test_ss)} residues): {test_ss}")
 
     if len(ref_ss) != len(test_ss):
-        print(f"\nWARNING: Different number of residues! ref={len(ref_ss)} test={len(test_ss)}")
+        print(
+            f"\nWARNING: Different number of residues! ref={len(ref_ss)} test={len(test_ss)}"
+        )
 
     min_len = min(len(ref_ss), len(test_ss))
     matches = sum(1 for i in range(min_len) if ref_ss[i] == test_ss[i])
