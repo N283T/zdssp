@@ -1,6 +1,6 @@
-# dssp-zig Python Bindings
+# zdssp Python Bindings
 
-Python bindings for [dssp-zig](https://github.com/N283T/dssp-zig), a fast DSSP implementation in Zig.
+Python bindings for [zdssp](https://github.com/N283T/zdssp), a fast DSSP implementation in Zig.
 
 ## Installation
 
@@ -8,7 +8,7 @@ Python bindings for [dssp-zig](https://github.com/N283T/dssp-zig), a fast DSSP i
 # Install the Python package
 pip install -e python/
 
-# Make sure dssp_zig binary is built and in PATH
+# Make sure zdssp binary is built and in PATH
 zig build
 export PATH="$PWD/zig-out/bin:$PATH"
 ```
@@ -18,7 +18,7 @@ export PATH="$PWD/zig-out/bin:$PATH"
 ### From file
 
 ```python
-from dssp_zig import calculate_from_file
+from zdssp import calculate_from_file
 
 result = calculate_from_file("structure.cif")
 
@@ -36,7 +36,7 @@ for residue in result.residues:
 ### From structure data
 
 ```python
-from dssp_zig import calculate
+from zdssp import calculate
 
 # From string
 with open("structure.pdb") as f:
@@ -95,4 +95,4 @@ result.residues[0].angles.psi       # Psi dihedral angle
 ## Requirements
 
 - Python 3.10+
-- dssp_zig binary (built from the main project)
+- zdssp binary (built from the main project)

@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["rich>=13.0", "typer>=0.9"]
 # ///
-"""Compare DSSP outputs between dssp_zig and mkdssp.
+"""Compare DSSP outputs between zdssp and mkdssp.
 
 Runs both tools on the same input files and compares their JSON outputs,
 focusing on secondary structure assignments.
@@ -91,15 +91,15 @@ class ComparisonResult:
 
 
 def get_binary_paths() -> tuple[Path, Path]:
-    """Get paths to dssp_zig and mkdssp binaries."""
+    """Get paths to zdssp and mkdssp binaries."""
     root = Path(__file__).parent.parent.parent
-    zig_binary = root / "zig-out" / "bin" / "dssp_zig"
+    zig_binary = root / "zig-out" / "bin" / "zdssp"
     mkdssp_binary = root / "benchmarks" / "external" / "dssp-bench" / "build" / "mkdssp"
     return zig_binary, mkdssp_binary
 
 
-def run_dssp_zig(input_file: Path, output_file: Path) -> bool:
-    """Run dssp_zig and save JSON output."""
+def run_zdssp(input_file: Path, output_file: Path) -> bool:
+    """Run zdssp and save JSON output."""
     zig_binary, _ = get_binary_paths()
     cmd = [str(zig_binary), str(input_file), "-f", "json", "-o", str(output_file)]
     try:
@@ -209,19 +209,19 @@ def compare_outputs(zig_json: dict, mkdssp_json: dict) -> ComparisonResult:
 
 
 def compare_file(input_file: Path) -> ComparisonResult:
-    """Compare dssp_zig and mkdssp outputs for a single file."""
+    """Compare zdssp and mkdssp outputs for a single file."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         zig_out = tmp / "zig.json"
         mkdssp_out = tmp / "mkdssp.json"
 
         # Run both tools
-        if not run_dssp_zig(input_file, zig_out):
+        if not run_zdssp(input_file, zig_out):
             return ComparisonResult(
                 file=input_file.name,
                 residues=0,
                 ss_matches=0,
-                error="dssp_zig failed",
+                error="zdssp failed",
             )
 
         if not run_mkdssp(input_file, mkdssp_out):
@@ -356,7 +356,7 @@ def compare(
         ),
     ] = None,
 ) -> None:
-    """Compare dssp_zig and mkdssp outputs."""
+    """Compare zdssp and mkdssp outputs."""
     results: list[ComparisonResult] = []
 
     # Validate cache options - both must be provided together
@@ -434,7 +434,7 @@ def compare(
         # Check binaries exist
         zig_binary, mkdssp_binary = get_binary_paths()
         if not zig_binary.exists():
-            console.print(f"[red]Error:[/red] dssp_zig not found at {zig_binary}")
+            console.print(f"[red]Error:[/red] zdssp not found at {zig_binary}")
             console.print("[dim]Build with: zig build -Doptimize=ReleaseFast[/dim]")
             raise typer.Exit(1)
         if not mkdssp_binary.exists():

@@ -57,7 +57,7 @@ jobs:
       - uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.13.0
-      - run: zig build  # Build dssp_zig binary
+      - run: zig build  # Build zdssp binary
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -70,7 +70,7 @@ jobs:
 
 ## Notes
 
-- Python tests depend on Zig build (need dssp_zig binary)
+- Python tests depend on Zig build (need zdssp binary)
 - Test data (1crn.cif) must be available
 - Consider caching Zig and Python dependencies
 

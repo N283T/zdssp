@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check helix flags for specific residues."""
+
 import json
 import subprocess
 import sys
@@ -10,8 +11,7 @@ end = int(sys.argv[3]) if len(sys.argv) > 3 else 130
 
 # Run zig with DSSP format (legacy) to see helix flags
 result = subprocess.run(
-    ["./zig-out/bin/dssp_zig", input_file],
-    capture_output=True, text=True
+    ["./zig-out/bin/zdssp", input_file], capture_output=True, text=True
 )
 
 lines = result.stdout.strip().split("\n")

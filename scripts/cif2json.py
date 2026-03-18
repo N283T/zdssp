@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert mmCIF files to JSON format for dssp-zig.
+"""Convert mmCIF files to JSON format for zdssp.
 
 Usage:
     python3 scripts/cif2json.py input.cif > output.json
@@ -15,8 +15,26 @@ from pathlib import Path
 
 # Standard amino acid 3-letter codes
 STANDARD_AA = {
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
-    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+    "ALA",
+    "ARG",
+    "ASN",
+    "ASP",
+    "CYS",
+    "GLN",
+    "GLU",
+    "GLY",
+    "HIS",
+    "ILE",
+    "LEU",
+    "LYS",
+    "MET",
+    "PHE",
+    "PRO",
+    "SER",
+    "THR",
+    "TRP",
+    "TYR",
+    "VAL",
 }
 
 # Backbone atom names
@@ -43,7 +61,12 @@ def parse_mmcif_loop(lines: list[str], start: int) -> tuple[list[str], list[dict
     rows = []
     while i < len(lines):
         line = lines[i].strip()
-        if not line or line.startswith("_") or line.startswith("loop_") or line.startswith("#"):
+        if (
+            not line
+            or line.startswith("_")
+            or line.startswith("loop_")
+            or line.startswith("#")
+        ):
             break
 
         # Parse the data line - handle quoted strings
@@ -53,7 +76,12 @@ def parse_mmcif_loop(lines: list[str], start: int) -> tuple[list[str], list[dict
         while len(tokens) < len(columns) and i + 1 < len(lines):
             i += 1
             next_line = lines[i].strip()
-            if not next_line or next_line.startswith("_") or next_line.startswith("loop_") or next_line.startswith("#"):
+            if (
+                not next_line
+                or next_line.startswith("_")
+                or next_line.startswith("loop_")
+                or next_line.startswith("#")
+            ):
                 break
             tokens.extend(tokenize_cif_line(next_line))
 
@@ -84,14 +112,14 @@ def tokenize_cif_line(line: str) -> list[str]:
                 end = line.find("'", end + 1)
             if end == -1:
                 end = len(line) - 1
-            tokens.append(line[i + 1:end])
+            tokens.append(line[i + 1 : end])
             i = end + 1
         elif line[i] == '"':
             # Double-quoted string
             end = line.find('"', i + 1)
             if end == -1:
                 end = len(line) - 1
-            tokens.append(line[i + 1:end])
+            tokens.append(line[i + 1 : end])
             i = end + 1
         else:
             # Unquoted token
@@ -126,7 +154,9 @@ def parse_mmcif(filepath: str) -> dict:
                     atom_site_cols, atom_site_rows, i = parse_mmcif_loop(lines, i + 1)
                     continue
                 elif next_line.startswith("_struct_conn."):
-                    struct_conn_cols, struct_conn_rows, i = parse_mmcif_loop(lines, i + 1)
+                    struct_conn_cols, struct_conn_rows, i = parse_mmcif_loop(
+                        lines, i + 1
+                    )
                     continue
 
         i += 1
@@ -159,21 +189,29 @@ def build_residue_json(atom_site_rows: list[dict]) -> list[dict]:
         if alt_id not in (".", "A", "?"):
             continue
 
-        comp_id = row.get("_atom_site.auth_comp_id", row.get("_atom_site.label_comp_id", ""))
+        comp_id = row.get(
+            "_atom_site.auth_comp_id", row.get("_atom_site.label_comp_id", "")
+        )
 
         # Only standard amino acids
         if comp_id not in STANDARD_AA:
             continue
 
-        chain_id = row.get("_atom_site.auth_asym_id", row.get("_atom_site.label_asym_id", ""))
-        seq_id_str = row.get("_atom_site.auth_seq_id", row.get("_atom_site.label_seq_id", "0"))
+        chain_id = row.get(
+            "_atom_site.auth_asym_id", row.get("_atom_site.label_asym_id", "")
+        )
+        seq_id_str = row.get(
+            "_atom_site.auth_seq_id", row.get("_atom_site.label_seq_id", "0")
+        )
 
         try:
             seq_id = int(seq_id_str)
         except ValueError:
             continue
 
-        atom_name = row.get("_atom_site.auth_atom_id", row.get("_atom_site.label_atom_id", ""))
+        atom_name = row.get(
+            "_atom_site.auth_atom_id", row.get("_atom_site.label_atom_id", "")
+        )
 
         try:
             x = float(row.get("_atom_site.Cartn_x", "0"))
@@ -199,10 +237,12 @@ def build_residue_json(atom_site_rows: list[dict]) -> list[dict]:
         if atom_name in BACKBONE_ATOMS:
             res["backbone"][atom_name] = [x, y, z]
         else:
-            res["side_chain"].append({
-                "name": atom_name,
-                "pos": [x, y, z],
-            })
+            res["side_chain"].append(
+                {
+                    "name": atom_name,
+                    "pos": [x, y, z],
+                }
+            )
 
     # Build output list
     result = []
@@ -236,15 +276,23 @@ def build_ss_bonds(struct_conn_rows: list[dict]) -> list[dict]:
         if conn_type != "disulf":
             continue
 
-        chain1 = row.get("_struct_conn.ptnr1_auth_asym_id",
-                         row.get("_struct_conn.ptnr1_label_asym_id", ""))
-        chain2 = row.get("_struct_conn.ptnr2_auth_asym_id",
-                         row.get("_struct_conn.ptnr2_label_asym_id", ""))
+        chain1 = row.get(
+            "_struct_conn.ptnr1_auth_asym_id",
+            row.get("_struct_conn.ptnr1_label_asym_id", ""),
+        )
+        chain2 = row.get(
+            "_struct_conn.ptnr2_auth_asym_id",
+            row.get("_struct_conn.ptnr2_label_asym_id", ""),
+        )
 
-        seq1_str = row.get("_struct_conn.ptnr1_auth_seq_id",
-                           row.get("_struct_conn.ptnr1_label_seq_id", "0"))
-        seq2_str = row.get("_struct_conn.ptnr2_auth_seq_id",
-                           row.get("_struct_conn.ptnr2_label_seq_id", "0"))
+        seq1_str = row.get(
+            "_struct_conn.ptnr1_auth_seq_id",
+            row.get("_struct_conn.ptnr1_label_seq_id", "0"),
+        )
+        seq2_str = row.get(
+            "_struct_conn.ptnr2_auth_seq_id",
+            row.get("_struct_conn.ptnr2_label_seq_id", "0"),
+        )
 
         try:
             seq1 = int(seq1_str)
@@ -252,18 +300,20 @@ def build_ss_bonds(struct_conn_rows: list[dict]) -> list[dict]:
         except ValueError:
             continue
 
-        ss_bonds.append({
-            "chain1": chain1,
-            "seq1": seq1,
-            "chain2": chain2,
-            "seq2": seq2,
-        })
+        ss_bonds.append(
+            {
+                "chain1": chain1,
+                "seq1": seq1,
+                "chain2": chain2,
+                "seq2": seq2,
+            }
+        )
 
     return ss_bonds
 
 
 def convert(filepath: str) -> dict:
-    """Convert an mmCIF file to dssp-zig JSON format."""
+    """Convert an mmCIF file to zdssp JSON format."""
     data = parse_mmcif(filepath)
 
     residues = build_residue_json(data["atom_site"])
@@ -291,7 +341,9 @@ def main():
         with open(output_path, "w") as f:
             f.write(output)
             f.write("\n")
-        print(f"Wrote {output_path} ({len(result['residues'])} residues)", file=sys.stderr)
+        print(
+            f"Wrote {output_path} ({len(result['residues'])} residues)", file=sys.stderr
+        )
     else:
         print(output)
 

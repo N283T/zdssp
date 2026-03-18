@@ -1,4 +1,4 @@
-# dssp-zig
+# zdssp
 
 A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure of Proteins), ported from the C++20 [libdssp](https://github.com/PDB-REDO/dssp) library.
 
@@ -9,7 +9,7 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 - **Multiple input formats**: mmCIF, PDB, JSON (supports gzip compression: `.pdb.gz`, `.cif.gz`)
 - **Output formats**: JSON, legacy DSSP format
 - **Batch processing**: Process entire directories with file-level or residue-level parallelism
-- **Python bindings**: Use dssp-zig from Python with a simple API
+- **Python bindings**: Use zdssp from Python with a simple API
 - **Multi-threaded**: Configurable thread count for accessibility calculation
 - **Performance**: 2-3x faster than C++ DSSP on DSSP-only calculation
 
@@ -18,8 +18,8 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 Requires Zig 0.14.0 or later.
 
 ```bash
-git clone https://github.com/your-username/dssp-zig.git
-cd dssp-zig
+git clone https://github.com/N283T/zdssp.git
+cd zdssp
 zig build -Doptimize=ReleaseFast
 ```
 
@@ -27,26 +27,26 @@ zig build -Doptimize=ReleaseFast
 
 ```bash
 # Basic usage (mmCIF input, JSON output)
-./zig-out/bin/dssp_zig structure.cif
+./zig-out/bin/zdssp structure.cif
 
 # PDB input with legacy output format
-./zig-out/bin/dssp_zig structure.pdb -f legacy
+./zig-out/bin/zdssp structure.pdb -f legacy
 
 # Specify output file
-./zig-out/bin/dssp_zig structure.cif -o result.json
+./zig-out/bin/zdssp structure.cif -o result.json
 
 # Control thread count (0 = auto, 1 = single-threaded)
-./zig-out/bin/dssp_zig structure.cif --n-threads=4
+./zig-out/bin/zdssp structure.cif --n-threads=4
 
 # Show timing breakdown
-./zig-out/bin/dssp_zig structure.cif --timing
+./zig-out/bin/zdssp structure.cif --timing
 
 # Skip accessibility calculation (faster)
-./zig-out/bin/dssp_zig structure.cif --no-accessibility
+./zig-out/bin/zdssp structure.cif --no-accessibility
 
 # Gzip compressed files are automatically decompressed
-./zig-out/bin/dssp_zig structure.cif.gz
-./zig-out/bin/dssp_zig structure.pdb.gz
+./zig-out/bin/zdssp structure.cif.gz
+./zig-out/bin/zdssp structure.pdb.gz
 ```
 
 ### Options
@@ -70,22 +70,22 @@ Process all structure files in a directory:
 
 ```bash
 # Process all files in a directory
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/
 
 # Process only mmCIF files
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --input-format cif
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --input-format cif
 
 # Recursively process subdirectories
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --recursive
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --recursive
 
 # Use file-level parallelism (default, best for many small files)
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --parallelism file
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --parallelism file
 
 # Use residue-level parallelism (best for few large files)
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --parallelism residue
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --parallelism residue
 
 # Quiet mode (suppress progress output)
-./zig-out/bin/dssp_zig input_dir/ --output-dir output_dir/ --quiet
+./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --quiet
 ```
 
 Batch-specific options:
@@ -109,7 +109,7 @@ pip install -e .
 ### Single File
 
 ```python
-from dssp_zig import calculate_from_file, calculate
+from zdssp import calculate_from_file, calculate
 
 # From file path
 result = calculate_from_file("structure.cif")
@@ -128,7 +128,7 @@ for residue in result.residues:
 ### Batch Processing
 
 ```python
-from dssp_zig import calculate_batch
+from zdssp import calculate_batch
 
 # Process directory
 result = calculate_batch("input_dir/", input_format="cif")
@@ -151,7 +151,7 @@ All functions accept these optional parameters:
 | `no_accessibility` | Skip accessibility calculation |
 | `pp_stretch` | PP-II helix stretch length (2 or 3) |
 | `n_threads` | Number of threads (0=auto, 1=single) |
-| `executable` | Path to dssp_zig binary |
+| `executable` | Path to zdssp binary |
 
 Additional parameters for `calculate_batch()`:
 
@@ -165,7 +165,7 @@ Additional parameters for `calculate_batch()`:
 
 ## Performance
 
-Benchmarks comparing dssp-zig vs C++ mkdssp (DSSP-only calculation time):
+Benchmarks comparing zdssp vs C++ mkdssp (DSSP-only calculation time):
 
 | Protein | Residues | C++ DSSP | Zig DSSP | Speedup |
 |---------|----------|----------|----------|---------|
@@ -178,20 +178,20 @@ See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for detailed performance analysis
 
 ## Compatibility with mkdssp
 
-dssp-zig produces results that are **99.99%+ identical** to the reference C++ implementation (mkdssp). In extensive testing across ~5 million residues, only 8 residues showed differences (0.00015%).
+zdssp produces results that are **99.99%+ identical** to the reference C++ implementation (mkdssp). In extensive testing across ~5 million residues, only 8 residues showed differences (0.00015%).
 
 ### Known Differences
 
 | Category | Cause | Impact |
 |----------|-------|--------|
 | H-bond threshold | Floating-point precision at -0.5 kcal/mol boundary | H↔T, E↔B differences |
-| Bridge sorting | dssp-zig uses deterministic tiebreakers (see below) | E↔B in rare edge cases |
+| Bridge sorting | zdssp uses deterministic tiebreakers (see below) | E↔B in rare edge cases |
 
-### Deterministic Bridge Sorting (dssp-zig improvement)
+### Deterministic Bridge Sorting (zdssp improvement)
 
 mkdssp's bridge comparison uses only `(chain, iBegin)` with **no tiebreaker** for equal keys, making results dependent on the sort algorithm's behavior with equal elements.
 
-dssp-zig adds deterministic tiebreakers for reproducible results:
+zdssp adds deterministic tiebreakers for reproducible results:
 
 ```
 Sort order: chain → iBegin → size (descending) → jBegin
@@ -200,7 +200,7 @@ Sort order: chain → iBegin → size (descending) → jBegin
 **Design rationale:**
 - Larger bridges are processed first → more likely to form extended ladders
 - Results are always deterministic, regardless of sort algorithm implementation
-- mkdssp's results can vary between compilers/platforms; dssp-zig's are consistent
+- mkdssp's results can vary between compilers/platforms; zdssp's are consistent
 
 See [docs/MKDSSP_COMPATIBILITY.md](docs/MKDSSP_COMPATIBILITY.md) for detailed technical analysis.
 

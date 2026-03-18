@@ -31,7 +31,7 @@ This allows fair DSSP-only timing comparison (excluding file I/O where possible)
 After building the dependency:
 
 ```bash
-cd /path/to/dssp-zig/benchmarks
+cd /path/to/zdssp/benchmarks
 python scripts/run.py inputs/*.json.gz --compare-mkdssp
 ```
 

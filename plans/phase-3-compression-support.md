@@ -22,7 +22,7 @@ Add support for reading gzip-compressed PDB and mmCIF files (.pdb.gz, .cif.gz).
   - Include .gz files in directory scan
   - Handle mixed compressed/uncompressed files
 - [x] Update Python bindings
-  - Python wrapper uses CLI, so automatic support via dssp_zig binary
+  - Python wrapper uses CLI, so automatic support via zdssp binary
 - [x] Add tests
   - Unit tests in gzip.zig
   - Integration tested with 1CRN.cif.gz

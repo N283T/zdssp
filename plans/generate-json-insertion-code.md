@@ -18,7 +18,7 @@
 | mmCIF (102l) | 163 | A:40:ASN + A:40A:ALA |
 | JSON output | 163 | Two entries with seq_id=40 |
 | mkdssp (JSON) | 162 | Duplicate removed |
-| dssp_zig (JSON) | 162 | Duplicate removed |
+| zdssp (JSON) | 162 | Duplicate removed |
 
 We lose one residue due to duplicate seq_id.
 
@@ -41,7 +41,7 @@ result: dict[str, Any] = {
 - Can reconstruct original structure
 
 **Cons:**
-- Requires changes to dssp_zig JSON parser
+- Requires changes to zdssp JSON parser
 - Requires changes to mkdssp JSON parser
 - Need to decide how to use ins_code for residue identity
 
@@ -86,7 +86,7 @@ for i, residue in enumerate(polymer):
 **Option A** with the following approach:
 
 1. Add `ins_code` field to JSON output (nullable)
-2. Update dssp_zig to:
+2. Update zdssp to:
    - Parse `ins_code` from JSON
    - Use `(chain_id, seq_id, ins_code)` as unique key
 3. Update mkdssp JSON loader similarly
@@ -95,7 +95,7 @@ for i, residue in enumerate(polymer):
 ## Tasks
 
 1. [ ] Update `generate_json.py` to output `ins_code`
-2. [ ] Update `dssp_zig` JSON parser to read `ins_code`
+2. [ ] Update `zdssp` JSON parser to read `ins_code`
 3. [ ] Update residue identity to include `ins_code`
 4. [ ] Update `mkdssp` JSON loader (benchmarks/external)
 5. [ ] Regenerate affected JSON files in benchmarks/inputs

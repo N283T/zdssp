@@ -39,7 +39,7 @@ Or there's a different bridge merging path that's causing issues.
 
 ```bash
 # Run zig with debug output on 9l5s
-./zig-out/bin/dssp_zig benchmarks/inputs/9l5s.json -f json -o /tmp/9l5s_zig.json
+./zig-out/bin/zdssp benchmarks/inputs/9l5s.json -f json -o /tmp/9l5s_zig.json
 
 # Run mkdssp
 ./benchmarks/external/dssp-bench/build/mkdssp --output-format json \

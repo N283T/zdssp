@@ -18,7 +18,7 @@ Create organized benchmark scripts to measure and track performance.
   ```
 - [ ] Implement benchmark runner script
   - Accept dataset directory as input
-  - Run dssp_zig with various configurations
+  - Run zdssp with various configurations
   - Measure wall time, CPU time, memory usage
   - Output results in JSON format
 - [ ] Create benchmark configurations
@@ -47,7 +47,7 @@ Create organized benchmark scripts to measure and track performance.
 
 ```python
 #!/usr/bin/env python3
-"""Benchmark runner for dssp-zig."""
+"""Benchmark runner for zdssp."""
 
 import argparse
 import json
@@ -66,7 +66,7 @@ def run_benchmark(
     for _ in range(repeat):
         start = time.perf_counter()
         subprocess.run([
-            "dssp_zig",
+            "zdssp",
             str(dataset_dir),
             "--output-dir", "/tmp/bench_output",
             "--n-threads", str(n_threads),

@@ -5,7 +5,7 @@
 # ///
 """Generate benchmark JSON files from mmCIF structures.
 
-Converts protein structures to the minimal JSON format required by dssp-zig,
+Converts protein structures to the minimal JSON format required by zdssp,
 excluding file I/O overhead from benchmark measurements.
 
 Usage:
@@ -43,7 +43,7 @@ app = typer.Typer(help=__doc__)
 
 
 def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
-    """Convert gemmi Structure to dssp-zig JSON format.
+    """Convert gemmi Structure to zdssp JSON format.
 
     Uses gemmi's built-in methods for efficient filtering.
 
@@ -51,7 +51,7 @@ def structure_to_dict(structure: gemmi.Structure) -> dict[str, Any]:
         structure: Parsed gemmi Structure
 
     Returns:
-        Dictionary in dssp-zig JSON format
+        Dictionary in zdssp JSON format
     """
     # Save connections before modifying structure
     connections = list(structure.connections)
@@ -138,7 +138,7 @@ def residue_to_dict(residue: gemmi.Residue, chain_id: str) -> dict[str, Any] | N
         Dictionary with residue data, or None if missing backbone atoms or UNK residue
     """
     # Skip UNK (unknown) residues - they have different H-bond energy calculations
-    # between dssp-zig and mkdssp, causing comparison differences (e.g., 6oig)
+    # between zdssp and mkdssp, causing comparison differences (e.g., 6oig)
     if residue.name == "UNK":
         return None
 

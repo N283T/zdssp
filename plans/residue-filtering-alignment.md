@@ -2,14 +2,14 @@
 
 ## Problem
 
-dssp_zig and mkdssp handle incomplete residues differently, causing residue count mismatches.
+zdssp and mkdssp handle incomplete residues differently, causing residue count mismatches.
 
-**Example**: 102l.json shows 163 residues in dssp_zig but 162 in mkdssp.
+**Example**: 102l.json shows 163 residues in zdssp but 162 in mkdssp.
 
 | Implementation | Behavior |
 |----------------|----------|
 | **mkdssp** | Removes incomplete residues with `std::erase_if()` before processing |
-| **dssp_zig** | Keeps all residues, marks incomplete ones with `complete = false` |
+| **zdssp** | Keeps all residues, marks incomplete ones with `complete = false` |
 
 ## Root Cause
 
@@ -28,7 +28,7 @@ After this line:
 - All downstream calculations (H-bonds, helices, sheets) operate on complete residues only
 - JSON output contains only complete residues
 
-### dssp_zig (dssp.zig:135)
+### zdssp (dssp.zig:135)
 
 ```zig
 const residues = parse_result.residues;  // NO FILTERING
@@ -45,7 +45,7 @@ All residues are kept:
 2. **H-bond calculations** may include incomplete residues
 3. **Secondary structure assignment** may include incomplete residues
 4. **Statistics** semantics differ:
-   - dssp_zig: `total_residues` = all residues
+   - zdssp: `total_residues` = all residues
    - mkdssp: `count.residues` = complete only
 
 ## Fix Plan

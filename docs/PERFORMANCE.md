@@ -1,4 +1,4 @@
-# DSSP-Zig Performance Characteristics
+# zdssp Performance Characteristics
 
 ## Accessibility Calculation Optimization
 
@@ -92,13 +92,13 @@ zig build -Doptimize=ReleaseFast
 wget https://files.rcsb.org/download/1UBQ.pdb
 
 # 3. Benchmark
-hyperfine './zig-out/bin/dssp-zig 1UBQ.pdb'
+hyperfine './zig-out/bin/zdssp 1UBQ.pdb'
 
 # 4. Profile with perf (Linux)
-perf stat -e cycles,instructions,cache-misses ./zig-out/bin/dssp-zig 1UBQ.pdb
+perf stat -e cycles,instructions,cache-misses ./zig-out/bin/zdssp 1UBQ.pdb
 
 # 5. Check SIMD usage
-perf record -e cpu-cycles ./zig-out/bin/dssp-zig 1UBQ.pdb
+perf record -e cpu-cycles ./zig-out/bin/zdssp 1UBQ.pdb
 perf annotate calculateAtomSurfaceSimd
 ```
 
@@ -127,7 +127,7 @@ perf annotate calculateAtomSurfaceSimd
 
 ### References
 
-- Implementation: `/Users/nagaet/dssp-zig/src/accessibility.zig` (lines 119-177)
-- SIMD utilities: `/Users/nagaet/dssp-zig/src/simd.zig`
-- Tests: `/Users/nagaet/dssp-zig/src/accessibility.zig` (lines 463-514)
+- Implementation: `/Users/nagaet/zdssp/src/accessibility.zig` (lines 119-177)
+- SIMD utilities: `/Users/nagaet/zdssp/src/simd.zig`
+- Tests: `/Users/nagaet/zdssp/src/accessibility.zig` (lines 463-514)
 - Documentation: `SIMD_IMPLEMENTATION.md`

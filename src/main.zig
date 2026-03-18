@@ -1,12 +1,12 @@
 const std = @import("std");
-const dssp_zig = @import("dssp_zig");
-const dssp = dssp_zig.dssp;
-const json_writer = dssp_zig.json_writer;
-const json_parser = dssp_zig.json_parser;
-const mmcif_parser = dssp_zig.mmcif_parser;
-const pdb_parser = dssp_zig.pdb_parser;
-const batch = dssp_zig.batch;
-const gzip = dssp_zig.gzip;
+const zdssp = @import("zdssp");
+const dssp = zdssp.dssp;
+const json_writer = zdssp.json_writer;
+const json_parser = zdssp.json_parser;
+const mmcif_parser = zdssp.mmcif_parser;
+const pdb_parser = zdssp.pdb_parser;
+const batch = zdssp.batch;
+const gzip = zdssp.gzip;
 
 /// Maximum file size for reading (256 MB)
 const MAX_FILE_SIZE = 256 * 1024 * 1024;
@@ -402,9 +402,9 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: Cli
 
 fn printUsage() void {
     const usage =
-        \\dssp-zig: Dictionary of Secondary Structure of Proteins
+        \\zdssp: Dictionary of Secondary Structure of Proteins
         \\
-        \\Usage: dssp_zig [OPTIONS] [INPUT_FILE_OR_DIR]
+        \\Usage: zdssp [OPTIONS] [INPUT_FILE_OR_DIR]
         \\
         \\Supported input formats:
         \\  - mmCIF (.cif, .mmcif)
@@ -431,12 +431,12 @@ fn printUsage() void {
         \\  -q, --quiet            Suppress progress output
         \\
         \\Examples:
-        \\  dssp_zig 1CRN.cif                      # Process mmCIF, output JSON
-        \\  dssp_zig 1CRN.pdb -f legacy            # Process PDB, output legacy format
-        \\  dssp_zig 1CRN.cif -o result.dssp -f legacy
-        \\  dssp_zig ./structures/ --output-dir ./results/  # Batch process directory
-        \\  dssp_zig ./structures/ --parallelism file -q    # Parallel batch, quiet mode
-        \\  dssp_zig ./structures/ -r --output-dir ./results/  # Recursive batch
+        \\  zdssp 1CRN.cif                      # Process mmCIF, output JSON
+        \\  zdssp 1CRN.pdb -f legacy            # Process PDB, output legacy format
+        \\  zdssp 1CRN.cif -o result.dssp -f legacy
+        \\  zdssp ./structures/ --output-dir ./results/  # Batch process directory
+        \\  zdssp ./structures/ --parallelism file -q    # Parallel batch, quiet mode
+        \\  zdssp ./structures/ -r --output-dir ./results/  # Recursive batch
         \\
     ;
     std.debug.print("{s}", .{usage});

@@ -1,12 +1,12 @@
 const std = @import("std");
-const dssp_zig = @import("dssp_zig");
-const types = dssp_zig.types;
-const hbond = dssp_zig.hbond;
-const accessibility = dssp_zig.accessibility;
-const neighbor_list = dssp_zig.neighbor_list;
+const zdssp_mod = @import("zdssp");
+const types = zdssp_mod.types;
+const hbond = zdssp_mod.hbond;
+const accessibility = zdssp_mod.accessibility;
+const neighbor_list = zdssp_mod.neighbor_list;
 
 const Vec3f32 = types.Vec3f32;
-const Residue = dssp_zig.Residue;
+const Residue = zdssp_mod.Residue;
 
 // ---------------------------------------------------------------------------
 // Synthetic protein data generation
@@ -147,7 +147,7 @@ pub fn main() !void {
 
     std.debug.print("\n", .{});
     std.debug.print("═══════════════════════════════════════════════════════════════════\n", .{});
-    std.debug.print("  DSSP-Zig Benchmark Suite\n", .{});
+    std.debug.print("  zdssp Benchmark Suite\n", .{});
     std.debug.print("═══════════════════════════════════════════════════════════════════\n", .{});
 
     for (sizes) |n| {

@@ -1,10 +1,10 @@
 # mkdssp Compatibility Analysis
 
-This document details the differences between dssp-zig and the reference C++ implementation (mkdssp).
+This document details the differences between zdssp and the reference C++ implementation (mkdssp).
 
 ## Overview
 
-dssp-zig achieves **99.99%+ compatibility** with mkdssp. In testing across ~5 million residues, only 8 residues showed differences (0.00015%).
+zdssp achieves **99.99%+ compatibility** with mkdssp. In testing across ~5 million residues, only 8 residues showed differences (0.00015%).
 
 | Category | Files Affected | Residues | Root Cause |
 |----------|---------------|----------|------------|
@@ -59,7 +59,7 @@ When computed energy falls exactly at this boundary (e.g., -0.5001 vs -0.5000), 
 
 **Edge case** - UNK residues are rare and their processing may legitimately differ.
 
-## Category 3: Deterministic Bridge Sorting (dssp-zig improvement)
+## Category 3: Deterministic Bridge Sorting (zdssp improvement)
 
 ### Affected Case
 
@@ -81,9 +81,9 @@ When multiple bridges have the same `iBegin`, their relative order depends on th
 - Different standard library implementations
 - Different optimization levels
 
-### dssp-zig's Solution
+### zdssp's Solution
 
-dssp-zig adds deterministic tiebreakers:
+zdssp adds deterministic tiebreakers:
 
 ```zig
 fn lessThan(_: void, a: Bridge, b: Bridge) bool {
@@ -94,12 +94,12 @@ fn lessThan(_: void, a: Bridge, b: Bridge) bool {
     // 2. iBegin (primary key, same as mkdssp)
     if (a.iBegin() != b.iBegin()) return a.iBegin() < b.iBegin();
 
-    // 3. Size descending (larger bridges first - dssp-zig addition)
+    // 3. Size descending (larger bridges first - zdssp addition)
     if (a.i_indices.items.len != b.i_indices.items.len) {
         return a.i_indices.items.len > b.i_indices.items.len;
     }
 
-    // 4. jBegin (final tiebreaker - dssp-zig addition)
+    // 4. jBegin (final tiebreaker - zdssp addition)
     return a.jBegin() < b.jBegin();
 }
 ```
@@ -119,7 +119,7 @@ Initial bridges (both implementations create identical bridges):
 
 Bridges A and B both have `iBegin=511`.
 
-**dssp-zig behavior** (deterministic, size-based):
+**zdssp behavior** (deterministic, size-based):
 1. Bridge A (size=2) comes before Bridge B (size=1)
 2. A merges with C → `i=[511,512,513,514,515,516]`
 3. B's `i=[511]` overlaps with merged ladder → skipped
@@ -133,7 +133,7 @@ Bridges A and B both have `iBegin=511`.
 
 ### Verdict
 
-**Intentional design decision** - dssp-zig's 'B' is the correct result per our deterministic algorithm. mkdssp's 'E' was an accidental result of undefined sorting behavior.
+**Intentional design decision** - zdssp's 'B' is the correct result per our deterministic algorithm. mkdssp's 'E' was an accidental result of undefined sorting behavior.
 
 ## Technical Notes
 

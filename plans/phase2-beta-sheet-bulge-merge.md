@@ -4,7 +4,7 @@
 
 ## Problem Summary
 
-8 files had SS differences where mkdssp assigns E (strand) but dssp_zig assigns B/S/T/' '.
+8 files had SS differences where mkdssp assigns E (strand) but zdssp assigns B/S/T/' '.
 
 ### Affected Files (All now 100% match)
 | File | Diffs (before) | Diffs (after) |
