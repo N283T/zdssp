@@ -194,7 +194,7 @@ fn calculateAtomSurfaceSimd(
             }
         }
 
-        // Level 3: 4-wide SIMD
+        // Level 3: 4-wide SIMD (at most one batch; <=7 remain after 8-wide loop)
         if (!is_buried and i + 4 <= neighbours.len) {
             if (checkBuriedBatch(4, test_point, neighbours[i..][0..4])) {
                 is_buried = true;
