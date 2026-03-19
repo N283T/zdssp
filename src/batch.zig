@@ -342,8 +342,10 @@ fn processOneFileImpl(
     else
         config.input_format;
 
-    // Read input file (handles gzip compression automatically)
-    const input_data = try gzip.readFileMaybeCompressed(arena, input_path, MAX_FILE_SIZE);
+    // Read input file (mmap for non-compressed, heap for gzip)
+    var mapped = try gzip.readFileMapped(arena, input_path, MAX_FILE_SIZE);
+    defer mapped.deinit();
+    const input_data = mapped.data;
 
     // Parse input
     const parse_result = switch (format) {
