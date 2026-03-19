@@ -5,36 +5,22 @@ const types = @import("types.zig");
 const Vec3f32 = types.Vec3f32;
 
 // ---------------------------------------------------------------------------
-// Cell for spatial hash grid
-// ---------------------------------------------------------------------------
-
-const Cell = struct {
-    atoms: std.ArrayListAligned(u32, null),
-
-    fn init() Cell {
-        return .{ .atoms = .empty };
-    }
-
-    fn deinit(self: *Cell, allocator: Allocator) void {
-        self.atoms.deinit(allocator);
-    }
-
-    fn append(self: *Cell, allocator: Allocator, value: u32) !void {
-        try self.atoms.append(allocator, value);
-    }
-};
-
-// ---------------------------------------------------------------------------
-// Spatial hash grid (cell list)
+// Spatial hash grid with flat storage (counting-sort)
+// Reference: freesasa-zig/src/neighbor_list.zig
 // ---------------------------------------------------------------------------
 
 /// 3D spatial hash grid for efficient neighbor lookups on f32 coordinates.
 ///
-/// Atoms are binned into cubic cells. Neighbor queries only need to check
-/// the 27 surrounding cells (3×3×3 neighbourhood), reducing the search
-/// from O(N²) to O(N + nearby pairs).
+/// Uses flat array storage with prefix-sum offsets (counting-sort) instead of
+/// per-cell ArrayLists. This eliminates pointer chasing and improves cache
+/// locality for sequential neighbor scans.
+///
+/// Two-pass construction:
+///   Pass 1: Count atoms per cell
+///   Pass 2: Place atoms using prefix-sum offsets as write cursors
 pub const CellList = struct {
-    cells: []Cell,
+    atom_indices: []u32,
+    cell_offsets: []u32, // length = n_cells + 1
     nx: usize,
     ny: usize,
     nz: usize,
@@ -80,18 +66,16 @@ pub const CellList = struct {
         const nx = @max(1, @as(usize, @intFromFloat(@ceil((x_max - x_min) / cell_size))));
         const ny = @max(1, @as(usize, @intFromFloat(@ceil((y_max - y_min) / cell_size))));
         const nz = @max(1, @as(usize, @intFromFloat(@ceil((z_max - z_min) / cell_size))));
-
         const n_cells = nx * ny * nz;
 
-        const cells = try allocator.alloc(Cell, n_cells);
-        errdefer allocator.free(cells);
+        // Pass 1: count atoms per cell
+        const counts = try allocator.alloc(u32, n_cells);
+        defer allocator.free(counts);
+        @memset(counts, 0);
 
-        for (cells) |*cell| {
-            cell.* = Cell.init();
-        }
-
-        var cell_list = CellList{
-            .cells = cells,
+        const cell_list_proto = CellList{
+            .atom_indices = &.{},
+            .cell_offsets = &.{},
             .nx = nx,
             .ny = ny,
             .nz = nz,
@@ -102,24 +86,55 @@ pub const CellList = struct {
             .allocator = allocator,
         };
 
-        for (positions, 0..) |pos, i| {
-            const cell_idx = cell_list.getCellIndex(pos);
-            try cell_list.cells[cell_idx].append(allocator, @intCast(i));
+        for (positions) |pos| {
+            const idx = cell_list_proto.getCellIndex(pos);
+            counts[idx] += 1;
         }
 
-        return cell_list;
+        // Build prefix sum into cell_offsets
+        const cell_offsets = try allocator.alloc(u32, n_cells + 1);
+        errdefer allocator.free(cell_offsets);
+        cell_offsets[0] = 0;
+        for (0..n_cells) |i| {
+            cell_offsets[i + 1] = cell_offsets[i] + counts[i];
+        }
+
+        // Pass 2: place atoms (reuse counts as write cursors)
+        const atom_indices = try allocator.alloc(u32, positions.len);
+        errdefer allocator.free(atom_indices);
+        @memset(counts, 0);
+
+        for (positions, 0..) |pos, i| {
+            const idx = cell_list_proto.getCellIndex(pos);
+            atom_indices[cell_offsets[idx] + counts[idx]] = @intCast(i);
+            counts[idx] += 1;
+        }
+
+        return CellList{
+            .atom_indices = atom_indices,
+            .cell_offsets = cell_offsets,
+            .nx = nx,
+            .ny = ny,
+            .nz = nz,
+            .cell_size = cell_size,
+            .x_min = x_min,
+            .y_min = y_min,
+            .z_min = z_min,
+            .allocator = allocator,
+        };
     }
 
     pub fn deinit(self: *CellList) void {
-        for (self.cells) |*cell| {
-            cell.deinit(self.allocator);
-        }
-        self.allocator.free(self.cells);
+        self.allocator.free(self.atom_indices);
+        self.allocator.free(self.cell_offsets);
+    }
+
+    /// Get atom indices stored in a cell
+    pub fn getCellAtoms(self: CellList, cell_idx: usize) []const u32 {
+        return self.atom_indices[self.cell_offsets[cell_idx]..self.cell_offsets[cell_idx + 1]];
     }
 
     fn getCellIndex(self: CellList, pos: Vec3f32) usize {
-        // Compute cell coordinates with clamping to valid range
-        // Clamp before integer conversion to avoid overflow with extreme coordinates
         const max_x: f32 = @floatFromInt(self.nx - 1);
         const max_y: f32 = @floatFromInt(self.ny - 1);
         const max_z: f32 = @floatFromInt(self.nz - 1);
@@ -202,8 +217,8 @@ pub fn findNearPairsGrid(
 
                         try addPairsFromCells(
                             allocator,
-                            &cell_list.cells[cell_idx],
-                            &cell_list.cells[nidx],
+                            cell_list.getCellAtoms(cell_idx),
+                            cell_list.getCellAtoms(nidx),
                             ca_positions,
                             complete,
                             cutoff_sq,
@@ -221,25 +236,24 @@ pub fn findNearPairsGrid(
 
 fn addPairsFromCells(
     allocator: Allocator,
-    cell1: *const Cell,
-    cell2: *const Cell,
+    cell1_atoms: []const u32,
+    cell2_atoms: []const u32,
     positions: []const Vec3f32,
     complete: []const bool,
     cutoff_sq: f32,
     pairs: *std.ArrayListAligned([2]u32, null),
     same_cell: bool,
 ) !void {
-    for (cell1.atoms.items) |i| {
+    for (cell1_atoms) |i| {
         if (!complete[i]) continue;
 
-        for (cell2.atoms.items) |j| {
+        for (cell2_atoms) |j| {
             if (i == j) continue;
             if (same_cell and j <= i) continue;
             if (!complete[j]) continue;
 
             const dist_sq = positions[i].distanceSq(positions[j]);
             if (dist_sq < cutoff_sq) {
-                // Store in canonical order (smaller index first)
                 const a = @min(i, j);
                 const b = @max(i, j);
                 try pairs.append(allocator, .{ a, b });
@@ -310,8 +324,8 @@ pub fn buildResidueNeighborList(
 
                         try addNeighborPairsSymmetric(
                             allocator,
-                            &cell_list.cells[cell_idx],
-                            &cell_list.cells[nidx],
+                            cell_list.getCellAtoms(cell_idx),
+                            cell_list.getCellAtoms(nidx),
                             ca_positions,
                             complete,
                             cutoff_sq,
@@ -336,18 +350,18 @@ pub fn buildResidueNeighborList(
 
 fn addNeighborPairsSymmetric(
     allocator: Allocator,
-    cell1: *const Cell,
-    cell2: *const Cell,
+    cell1_atoms: []const u32,
+    cell2_atoms: []const u32,
     positions: []const Vec3f32,
     complete: []const bool,
     cutoff_sq: f32,
     lists: []std.ArrayListAligned(u32, null),
     same_cell: bool,
 ) !void {
-    for (cell1.atoms.items) |i| {
+    for (cell1_atoms) |i| {
         if (!complete[i]) continue;
 
-        for (cell2.atoms.items) |j| {
+        for (cell2_atoms) |j| {
             if (i == j) continue;
             if (same_cell and j <= i) continue;
             if (!complete[j]) continue;
