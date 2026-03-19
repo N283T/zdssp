@@ -4,7 +4,7 @@ pub const residue = @import("residue.zig");
 pub const json_parser = @import("json_parser.zig");
 pub const mmcif_parser = @import("mmcif_parser.zig");
 pub const pdb_parser = @import("pdb_parser.zig");
-pub const cif_tokenizer = @import("cif_tokenizer.zig");
+pub const cif = @import("cif.zig");
 pub const hbond = @import("hbond.zig");
 pub const beta_sheet = @import("beta_sheet.zig");
 pub const helix = @import("helix.zig");
@@ -34,7 +34,7 @@ test {
     _ = json_parser;
     _ = mmcif_parser;
     _ = pdb_parser;
-    _ = cif_tokenizer;
+    _ = cif;
     _ = hbond;
     _ = beta_sheet;
     _ = helix;
