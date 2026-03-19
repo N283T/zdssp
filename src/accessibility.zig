@@ -155,15 +155,12 @@ fn calculateAtomSurface(
 
 /// SIMD-optimized calculation of accessible surface area for a single atom.
 ///
-/// Uses Fibonacci sphere test points with SIMD batch processing of neighbors.
-/// Processes neighbors in batches of 8 using @Vector(8, f32) for parallel
-/// distance calculation and collision detection.
+/// Uses Fibonacci sphere test points with multi-level SIMD fallback chain
+/// for neighbor batch processing: 16-wide (AVX-512) → 8-wide → 4-wide → scalar.
+/// Each level processes remaining neighbors after the previous level,
+/// with early exit when a point is found to be buried.
 ///
-/// Performance: Processes 8 neighbors simultaneously vs. 1 in scalar version.
-/// Expected speedup: ~4-7x for proteins with many neighbors (>16 per atom).
-///
-/// CPU feature detection: Uses compile-time detection in simd.zig to select
-/// optimal vector width (AVX-512: 16, AVX2/NEON: 8, SSE: 4).
+/// Reference: freesasa-zig/src/shrake_rupley.zig (multi-level SIMD pattern)
 fn calculateAtomSurfaceSimd(
     atom_radius: f32,
     neighbours: []const NeighbourAtom,
@@ -171,71 +168,86 @@ fn calculateAtomSurfaceSimd(
     const radius = atom_radius + types.kRadiusWater;
     var surface: f32 = 0.0;
 
-    // Use CPU-optimal vector width detected at compile time
-    const batch_size = simd.vec_len;
-    const n_full_batches = neighbours.len / batch_size;
-
     for (surface_dots.points) |dot| {
         const test_point = dot.scale(radius);
 
-        var free = true;
+        var is_buried = false;
+        var i: usize = 0;
 
-        // Process neighbors in batches using SIMD (width determined by CPU features)
-        var batch_idx: usize = 0;
-        while (batch_idx < n_full_batches) : (batch_idx += 1) {
-            const batch_start = batch_idx * batch_size;
-
-            // Build batched coordinate arrays and radii
-            var nb_xs: [batch_size]f32 = undefined;
-            var nb_ys: [batch_size]f32 = undefined;
-            var nb_zs: [batch_size]f32 = undefined;
-            var radii_sq: [batch_size]f32 = undefined;
-
-            inline for (0..batch_size) |i| {
-                const nb = neighbours[batch_start + i];
-                nb_xs[i] = nb.location.x;
-                nb_ys[i] = nb.location.y;
-                nb_zs[i] = nb.location.z;
-                radii_sq[i] = nb.radius_sq;
-            }
-
-            // Check if test point is buried by any neighbor in this batch
-            if (simd.isPointBuriedBatch(
-                batch_size,
-                test_point.x,
-                test_point.y,
-                test_point.z,
-                nb_xs,
-                nb_ys,
-                nb_zs,
-                radii_sq,
-            )) {
-                free = false;
-                break;
-            }
-        }
-
-        // Handle remainder with scalar code
-        if (free) {
-            const remainder_start = n_full_batches * batch_size;
-            for (neighbours[remainder_start..]) |nb| {
-                const dx = test_point.x - nb.location.x;
-                const dy = test_point.y - nb.location.y;
-                const dz = test_point.z - nb.location.z;
-                const dist_sq = dx * dx + dy * dy + dz * dz;
-                if (dist_sq < nb.radius_sq) {
-                    free = false;
+        // Level 1: 16-wide SIMD (AVX-512 only, compile-time gated)
+        if (comptime simd.vec_len >= 16) {
+            while (i + 16 <= neighbours.len) : (i += 16) {
+                if (checkBuriedBatch(16, test_point, neighbours[i..][0..16])) {
+                    is_buried = true;
                     break;
                 }
             }
         }
 
-        if (free) {
+        // Level 2: 8-wide SIMD
+        if (!is_buried) {
+            while (i + 8 <= neighbours.len) : (i += 8) {
+                if (checkBuriedBatch(8, test_point, neighbours[i..][0..8])) {
+                    is_buried = true;
+                    break;
+                }
+            }
+        }
+
+        // Level 3: 4-wide SIMD (at most one batch; <=7 remain after 8-wide loop)
+        if (!is_buried and i + 4 <= neighbours.len) {
+            if (checkBuriedBatch(4, test_point, neighbours[i..][0..4])) {
+                is_buried = true;
+            }
+            i += 4;
+        }
+
+        // Level 4: Scalar remainder (0-3 neighbors)
+        if (!is_buried) {
+            while (i < neighbours.len) : (i += 1) {
+                const nb = neighbours[i];
+                const dx = test_point.x - nb.location.x;
+                const dy = test_point.y - nb.location.y;
+                const dz = test_point.z - nb.location.z;
+                const dist_sq = dx * dx + dy * dy + dz * dz;
+                if (dist_sq < nb.radius_sq) {
+                    is_buried = true;
+                    break;
+                }
+            }
+        }
+
+        if (!is_buried) {
             surface += surface_dots.weight;
         }
     }
 
     return surface * radius * radius;
+}
+
+/// Check if a test point is buried by any neighbor in a batch of N.
+/// Uses SIMD via simd.isPointBuriedBatch for parallel distance calculation.
+inline fn checkBuriedBatch(
+    comptime N: usize,
+    test_point: Vec3f32,
+    neighbours: *const [N]NeighbourAtom,
+) bool {
+    var nb_xs: [N]f32 = undefined;
+    var nb_ys: [N]f32 = undefined;
+    var nb_zs: [N]f32 = undefined;
+    var radii_sq: [N]f32 = undefined;
+
+    inline for (0..N) |j| {
+        nb_xs[j] = neighbours[j].location.x;
+        nb_ys[j] = neighbours[j].location.y;
+        nb_zs[j] = neighbours[j].location.z;
+        radii_sq[j] = neighbours[j].radius_sq;
+    }
+
+    return simd.isPointBuriedBatch(
+        N, test_point.x, test_point.y, test_point.z,
+        nb_xs, nb_ys, nb_zs, radii_sq,
+    );
 }
 
 /// Collect neighbouring atoms relative to a reference atom.
