@@ -30,19 +30,19 @@ fn writeTimingJson(
     var buffered = file.writer(&buf);
     const writer = &buffered.interface;
 
-    try writer.writeAll("{");
-
     const toMs = struct {
         fn f(ns: u64) f64 {
             return @as(f64, @floatFromInt(ns)) / 1_000_000.0;
         }
     }.f;
 
-    try writer.print("\"n_residues\":{d}", .{n_residues});
+    try writer.writeAll("{");
+    try writer.print("\"residues\":{d}", .{n_residues});
     try writer.print(",\"parse_ms\":{d:.3}", .{toMs(parse_time_ns)});
 
     if (timings) |t| {
-        try writer.print(",\"chain_breaks_ms\":{d:.3}", .{toMs(t.chain_breaks_ns)});
+        try writer.writeAll(",\"dssp\":{");
+        try writer.print("\"chain_breaks_ms\":{d:.3}", .{toMs(t.chain_breaks_ns)});
         try writer.print(",\"hydrogen_ms\":{d:.3}", .{toMs(t.hydrogen_ns)});
         try writer.print(",\"geometry_ms\":{d:.3}", .{toMs(t.geometry_ns)});
         try writer.print(",\"near_pairs_ms\":{d:.3}", .{toMs(t.near_pairs_ns)});
@@ -52,6 +52,10 @@ fn writeTimingJson(
         try writer.print(",\"pp_helix_ms\":{d:.3}", .{toMs(t.pp_helix_ns)});
         try writer.print(",\"accessibility_ms\":{d:.3}", .{toMs(t.accessibility_ns)});
         try writer.print(",\"total_ms\":{d:.3}", .{toMs(t.total_ns)});
+        try writer.writeAll("}");
+        try writer.print(",\"total_ms\":{d:.3}", .{toMs(parse_time_ns + t.total_ns)});
+    } else {
+        try writer.print(",\"total_ms\":{d:.3}", .{toMs(parse_time_ns)});
     }
 
     try writer.writeAll("}\n");

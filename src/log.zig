@@ -1,7 +1,7 @@
 //! Thread-safe logging for stderr output.
 //!
-//! Provides mutex-guarded write functions to prevent interleaved output
-//! from parallel worker threads and progress monitors.
+//! Uses std.debug.lockStderrWriter for serialization and FixedBufferStream
+//! for atomic output, preventing interleaved output from parallel threads.
 //!
 //! Two log levels:
 //! - `info`: suppressed by quiet mode (progress, summaries)
@@ -9,17 +9,17 @@
 
 const std = @import("std");
 
-var quiet: bool = false;
-var mutex: std.Thread.Mutex = .{};
+var quiet = std.atomic.Value(bool).init(false);
 
 /// Set quiet mode. When true, `info()` calls are suppressed.
+/// Must be called before spawning worker threads for deterministic behavior.
 pub fn setQuiet(q: bool) void {
-    quiet = q;
+    quiet.store(q, .monotonic);
 }
 
 /// Thread-safe informational output to stderr. Suppressed by quiet mode.
 pub fn info(comptime fmt: []const u8, args: anytype) void {
-    if (quiet) return;
+    if (quiet.load(.monotonic)) return;
     write(fmt, args);
 }
 
@@ -28,20 +28,21 @@ pub fn err(comptime fmt: []const u8, args: anytype) void {
     write(fmt, args);
 }
 
-/// Mutex-guarded write to stderr using FixedBufferStream for atomic output.
+/// Thread-safe write to stderr using FixedBufferStream for atomic output.
+/// On format overflow, writes the truncated buffer rather than discarding it.
 fn write(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     var fbs = std.io.fixedBufferStream(&buf);
-    nosuspend fbs.writer().print(fmt, args) catch return;
+    nosuspend fbs.writer().print(fmt, args) catch {
+        // Format overflow: write what we have (truncated)
+    };
+    const written = fbs.getWritten();
+    if (written.len == 0) return;
 
-    mutex.lock();
-    defer mutex.unlock();
-
-    // Use lockStderrWriter for thread-safe stderr access
     var wbuf: [0]u8 = undefined;
     const w = std.debug.lockStderrWriter(&wbuf);
     defer std.debug.unlockStderrWriter();
-    nosuspend w.writeAll(fbs.getWritten()) catch return;
+    nosuspend w.writeAll(written) catch return;
 }
 
 // ============================================================================
@@ -49,7 +50,6 @@ fn write(comptime fmt: []const u8, args: anytype) void {
 // ============================================================================
 
 test "setQuiet controls info suppression" {
-    // Verify setQuiet does not crash and state is toggled
     setQuiet(true);
     info("this should be suppressed\n", .{});
     setQuiet(false);

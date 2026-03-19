@@ -752,18 +752,14 @@ fn runBatchAuto(
     defer heavy_indices.deinit(allocator);
 
     var dir = std.fs.cwd().openDir(input_dir, .{}) catch |err| {
-        if (!config.quiet) {
-            log.err("Warning: could not open '{s}' for stat ({}) — falling back to file-parallel mode\n", .{ input_dir, err });
-        }
+        log.err("Warning: could not open '{s}' for stat ({}) — falling back to file-parallel mode\n", .{ input_dir, err });
         return runBatchParallel(allocator, input_dir, output_dir, config);
     };
     defer dir.close();
 
     for (files, 0..) |filename, i| {
         const stat = dir.statFile(filename) catch |err| {
-            if (!config.quiet) {
-                log.err("Warning: cannot stat '{s}': {} — treating as regular\n", .{ filename, err });
-            }
+            log.err("Warning: cannot stat '{s}': {} — treating as regular\n", .{ filename, err });
             try regular_indices.append(allocator, i);
             continue;
         };
