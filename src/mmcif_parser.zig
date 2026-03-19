@@ -24,7 +24,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const cif = @import("cif_tokenizer.zig");
+const cif = @import("cif.zig");
 const types = @import("types.zig");
 const residue_mod = @import("residue.zig");
 const json_parser = @import("json_parser.zig");
