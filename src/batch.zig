@@ -6,6 +6,7 @@ const mmcif_parser = @import("mmcif_parser.zig");
 const pdb_parser = @import("pdb_parser.zig");
 const gzip = @import("gzip.zig");
 const thread_pool_mod = @import("thread_pool.zig");
+const log = @import("log.zig");
 
 const Allocator = std.mem.Allocator;
 const DsspResult = dssp.DsspResult;
@@ -89,13 +90,13 @@ pub const BatchResult = struct {
         else
             0.0;
 
-        std.debug.print("\nBatch Results:\n", .{});
-        std.debug.print("  Total files:     {d}\n", .{self.total_files});
-        std.debug.print("  Successful:      {d}\n", .{self.successful});
-        std.debug.print("  Failed:          {d}\n", .{self.failed});
-        std.debug.print("  Total DSSP time: {d:.2} ms\n", .{total_dssp_ms});
-        std.debug.print("  Total time:      {d:.2} ms (includes I/O)\n", .{total_ms});
-        std.debug.print("  Throughput:      {d:.1} files/sec\n", .{throughput});
+        log.info("\nBatch Results:\n", .{});
+        log.info("  Total files:     {d}\n", .{self.total_files});
+        log.info("  Successful:      {d}\n", .{self.successful});
+        log.info("  Failed:          {d}\n", .{self.failed});
+        log.info("  Total DSSP time: {d:.2} ms\n", .{total_dssp_ms});
+        log.info("  Total time:      {d:.2} ms (includes I/O)\n", .{total_ms});
+        log.info("  Throughput:      {d:.1} files/sec\n", .{throughput});
 
         if (show_timing and self.successful > 0) {
             // Calculate timing statistics
@@ -118,10 +119,10 @@ pub const BatchResult = struct {
                 const max_ms = @as(f64, @floatFromInt(max_ns)) / ns_to_ms;
                 const mean_ms = @as(f64, @floatFromInt(sum_ns)) / @as(f64, @floatFromInt(ok_count)) / ns_to_ms;
 
-                std.debug.print("\nTiming breakdown (DSSP only):\n", .{});
-                std.debug.print("  Min:  {d:.2} ms\n", .{min_ms});
-                std.debug.print("  Max:  {d:.2} ms\n", .{max_ms});
-                std.debug.print("  Mean: {d:.2} ms\n", .{mean_ms});
+                log.info("\nTiming breakdown (DSSP only):\n", .{});
+                log.info("  Min:  {d:.2} ms\n", .{min_ms});
+                log.info("  Max:  {d:.2} ms\n", .{max_ms});
+                log.info("  Mean: {d:.2} ms\n", .{mean_ms});
             }
         }
     }
@@ -507,14 +508,10 @@ pub fn runBatchSequential(
         _ = arena.reset(.retain_capacity);
 
         // Progress output
-        if (!config.quiet) {
-            std.debug.print("\rProcessing: {d}/{d}", .{ i + 1, files.len });
-        }
+        log.info("\rProcessing: {d}/{d}", .{ i + 1, files.len });
     }
 
-    if (!config.quiet) {
-        std.debug.print("\n", .{});
-    }
+    log.info("\n", .{});
 
     const total_time_ns = total_timer.read();
 
@@ -585,10 +582,10 @@ fn batchWorker(ctx: BatchWorkerContext, start: usize, end: usize) FileResult {
 fn progressMonitor(processed_count: *std.atomic.Value(usize), total: usize) void {
     while (processed_count.load(.monotonic) < total) {
         const processed = processed_count.load(.monotonic);
-        std.debug.print("\rProcessing: {d}/{d}", .{ processed, total });
+        log.info("\rProcessing: {d}/{d}", .{ processed, total });
         std.Thread.sleep(50 * std.time.ns_per_ms);
     }
-    std.debug.print("\rProcessing: {d}/{d}\n", .{ total, total });
+    log.info("\rProcessing: {d}/{d}\n", .{ total, total });
 }
 
 /// Run batch processing in parallel
@@ -663,7 +660,7 @@ pub fn runBatchParallel(
     // Spawn progress monitor before starting pool
     const progress_thread = if (!config.quiet)
         std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, files.len }) catch |err| blk: {
-            std.debug.print("Warning: could not start progress monitor: {}\n", .{err});
+            log.err("Warning: could not start progress monitor: {}\n", .{err});
             break :blk null;
         }
     else
@@ -755,18 +752,14 @@ fn runBatchAuto(
     defer heavy_indices.deinit(allocator);
 
     var dir = std.fs.cwd().openDir(input_dir, .{}) catch |err| {
-        if (!config.quiet) {
-            std.debug.print("Warning: could not open '{s}' for stat ({}) — falling back to file-parallel mode\n", .{ input_dir, err });
-        }
+        log.err("Warning: could not open '{s}' for stat ({}) — falling back to file-parallel mode\n", .{ input_dir, err });
         return runBatchParallel(allocator, input_dir, output_dir, config);
     };
     defer dir.close();
 
     for (files, 0..) |filename, i| {
         const stat = dir.statFile(filename) catch |err| {
-            if (!config.quiet) {
-                std.debug.print("Warning: cannot stat '{s}': {} — treating as regular\n", .{ filename, err });
-            }
+            log.err("Warning: cannot stat '{s}': {} — treating as regular\n", .{ filename, err });
             try regular_indices.append(allocator, i);
             continue;
         };
@@ -777,13 +770,11 @@ fn runBatchAuto(
         }
     }
 
-    if (!config.quiet) {
-        std.debug.print("Files: {d} regular, {d} heavy (>{d} MB)\n", .{
-            regular_indices.items.len,
-            heavy_indices.items.len,
-            config.heavy_file_threshold / (1024 * 1024),
-        });
-    }
+    log.info("Files: {d} regular, {d} heavy (>{d} MB)\n", .{
+        regular_indices.items.len,
+        heavy_indices.items.len,
+        config.heavy_file_threshold / (1024 * 1024),
+    });
 
     // Allocate and zero-initialize results (defensive against missing index entries)
     const file_results = try allocator.alloc(FileResult, files.len);
@@ -822,7 +813,7 @@ fn runBatchAuto(
 
         const progress_thread = if (!config.quiet)
             std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, regular_files.len }) catch |err| blk: {
-                std.debug.print("Warning: could not start progress monitor: {}\n", .{err});
+                log.err("Warning: could not start progress monitor: {}\n", .{err});
                 break :blk null;
             }
         else
@@ -849,13 +840,9 @@ fn runBatchAuto(
             result.filename = filename_copy;
             file_results[file_idx] = result;
             _ = arena.reset(.retain_capacity);
-            if (!config.quiet) {
-                std.debug.print("\rProcessing regular: {d}/{d}", .{ i + 1, regular_indices.items.len });
-            }
+            log.info("\rProcessing regular: {d}/{d}", .{ i + 1, regular_indices.items.len });
         }
-        if (!config.quiet and regular_indices.items.len > 0) {
-            std.debug.print("\n", .{});
-        }
+        log.info("\n", .{});
     }
 
     // Phase 3b: Process heavy files sequentially with residue-parallel
@@ -871,13 +858,9 @@ fn runBatchAuto(
             result.filename = filename_copy;
             file_results[file_idx] = result;
             _ = arena.reset(.retain_capacity);
-            if (!config.quiet) {
-                std.debug.print("\rProcessing heavy: {d}/{d}", .{ i + 1, heavy_indices.items.len });
-            }
+            log.info("\rProcessing heavy: {d}/{d}", .{ i + 1, heavy_indices.items.len });
         }
-        if (!config.quiet) {
-            std.debug.print("\n", .{});
-        }
+        log.info("\n", .{});
     }
 
     // Aggregate

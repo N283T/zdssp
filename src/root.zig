@@ -16,6 +16,8 @@ pub const simd = @import("simd.zig");
 pub const thread_pool = @import("thread_pool.zig");
 pub const batch = @import("batch.zig");
 pub const gzip = @import("gzip.zig");
+pub const log = @import("log.zig");
+pub const cli = @import("cli.zig");
 
 // Re-export primary types at package level
 pub const Vec3 = types.Vec3;
@@ -47,4 +49,6 @@ test {
     _ = thread_pool;
     _ = batch;
     _ = gzip;
+    _ = log;
+    _ = cli;
 }
