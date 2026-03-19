@@ -267,6 +267,9 @@ pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFo
 /// Maximum file size for reading (256 MB)
 const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
+/// Output write buffer size (256 KB — reduces write syscalls vs 8 KB default)
+const OUTPUT_BUF_SIZE = 256 * 1024;
+
 /// Write batch timing data to JSON file (summary only, wall time)
 pub fn writeTimingJson(result: BatchResult, path: []const u8) !void {
     const file = try std.fs.cwd().createFile(path, .{});
@@ -412,7 +415,7 @@ fn processOneFileImpl(
         const file = try std.fs.cwd().createFile(output_path, .{});
         defer file.close();
 
-        var write_buf: [8192]u8 = undefined;
+        var write_buf: [OUTPUT_BUF_SIZE]u8 = undefined;
         var writer = file.writer(&write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &dssp_result),

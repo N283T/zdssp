@@ -11,6 +11,9 @@ const gzip = zdssp.gzip;
 /// Maximum file size for reading (256 MB)
 const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
+/// Output write buffer size (256 KB — reduces write syscalls vs 8 KB default)
+const OUTPUT_BUF_SIZE = 256 * 1024;
+
 /// Write timing data to JSON file for single file mode
 fn writeTimingJson(
     path: []const u8,
@@ -289,7 +292,7 @@ pub fn main() !void {
     }
 
     // Write output
-    var write_buf: [8192]u8 = undefined;
+    var write_buf: [OUTPUT_BUF_SIZE]u8 = undefined;
     if (config.output_path) |output_path| {
         const file = std.fs.cwd().createFile(output_path, .{}) catch |err| {
             std.debug.print("Error creating output file: {}\n", .{err});
