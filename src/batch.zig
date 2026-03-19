@@ -14,7 +14,8 @@ const OutputFormat = json_writer.OutputFormat;
 
 /// Parallelism strategy for batch processing
 pub const Parallelism = enum {
-    file, // File-level: N files in parallel, 1 thread per file (default)
+    auto, // 3-phase: scan → split → process (default)
+    file, // File-level: N files in parallel, 1 thread per file
     residue, // Residue-level: 1 file at a time, N threads for accessibility
 };
 
@@ -29,7 +30,10 @@ pub const InputFormat = enum {
 /// Configuration for batch processing
 pub const BatchConfig = struct {
     n_threads: usize = 0, // 0 = auto-detect
-    parallelism: Parallelism = .file,
+    parallelism: Parallelism = .auto,
+    /// Files larger than this are processed with residue-level parallelism.
+    /// Default 5 MB ≈ ~8000 residues for mmCIF format.
+    heavy_file_threshold: u64 = 5 * 1024 * 1024,
     input_format: InputFormat = .auto,
     output_format: OutputFormat = .json,
     pp_stretch: u32 = 3,
@@ -704,9 +708,198 @@ pub fn runBatchParallel(
     };
 }
 
+/// Run 3-phase batch: scan file sizes → split regular/heavy → process with optimal strategy.
+/// Regular files: file-parallel (ThreadPool, 1 thread per file)
+/// Heavy files: sequential with residue-parallel (all threads for accessibility)
+fn runBatchAuto(
+    allocator: Allocator,
+    input_dir: []const u8,
+    output_dir: ?[]const u8,
+    config: BatchConfig,
+) !BatchResult {
+    var total_timer = try std.time.Timer.start();
+
+    // Phase 1: Scan directory
+    const files = try scanDirectory(allocator, input_dir, config.input_format, config.recursive);
+    defer {
+        for (files) |f| allocator.free(f);
+        allocator.free(files);
+    }
+
+    if (files.len == 0) {
+        return BatchResult{
+            .total_files = 0,
+            .successful = 0,
+            .failed = 0,
+            .total_dssp_time_ns = 0,
+            .total_time_ns = total_timer.read(),
+            .file_results = try allocator.alloc(FileResult, 0),
+            .allocator = allocator,
+        };
+    }
+
+    if (output_dir) |out_dir| {
+        try std.fs.cwd().makePath(out_dir);
+    }
+
+    const cpu_count = std.Thread.getCpuCount() catch 1;
+    const n_threads = if (config.n_threads == 0)
+        cpu_count
+    else
+        @min(config.n_threads, cpu_count);
+
+    // Phase 2: Split files into regular/heavy based on file size
+    var regular_indices = std.ArrayListUnmanaged(usize){};
+    defer regular_indices.deinit(allocator);
+    var heavy_indices = std.ArrayListUnmanaged(usize){};
+    defer heavy_indices.deinit(allocator);
+
+    var dir = std.fs.cwd().openDir(input_dir, .{}) catch {
+        // Fallback: treat all files as regular
+        return runBatchParallel(allocator, input_dir, output_dir, config);
+    };
+    defer dir.close();
+
+    for (files, 0..) |filename, i| {
+        const stat = dir.statFile(filename) catch {
+            // Can't stat — treat as regular
+            try regular_indices.append(allocator, i);
+            continue;
+        };
+        if (stat.size > config.heavy_file_threshold) {
+            try heavy_indices.append(allocator, i);
+        } else {
+            try regular_indices.append(allocator, i);
+        }
+    }
+
+    if (!config.quiet) {
+        std.debug.print("Files: {d} regular, {d} heavy (>{d} MB)\n", .{
+            regular_indices.items.len,
+            heavy_indices.items.len,
+            config.heavy_file_threshold / (1024 * 1024),
+        });
+    }
+
+    // Allocate results for all files
+    const file_results = try allocator.alloc(FileResult, files.len);
+    errdefer allocator.free(file_results);
+
+    var total_dssp_time_ns: u64 = 0;
+    var successful: usize = 0;
+    var failed: usize = 0;
+
+    // Phase 3a: Process regular files with file-parallel (ThreadPool)
+    if (regular_indices.items.len > 0 and n_threads > 1) {
+        var processed_count = std.atomic.Value(usize).init(0);
+
+        // Build file list for regular files
+        const regular_files = try allocator.alloc([]const u8, regular_indices.items.len);
+        defer allocator.free(regular_files);
+        for (regular_indices.items, 0..) |file_idx, i| {
+            regular_files[i] = files[file_idx];
+        }
+
+        const ctx = BatchWorkerContext{
+            .files = regular_files,
+            .input_dir = input_dir,
+            .output_dir = output_dir,
+            .config = config,
+            .result_allocator = allocator,
+            .processed_count = &processed_count,
+        };
+
+        const actual_threads = @min(n_threads, regular_files.len);
+        var pool = try thread_pool_mod.ThreadPool(BatchWorkerContext, FileResult).init(
+            allocator, actual_threads, batchWorker, ctx, regular_files.len, 1,
+        );
+        defer pool.deinit();
+
+        const progress_thread = if (!config.quiet)
+            std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, regular_files.len }) catch |err| blk: {
+                std.debug.print("Warning: could not start progress monitor: {}\n", .{err});
+                break :blk null;
+            }
+        else
+            null;
+
+        try pool.run();
+
+        if (progress_thread) |pt| pt.join();
+
+        // Map results back to original file indices
+        const pool_results = pool.getResults();
+        for (regular_indices.items, 0..) |file_idx, i| {
+            file_results[file_idx] = pool_results[i];
+        }
+    } else if (regular_indices.items.len > 0) {
+        // Single-thread: process regular files sequentially
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+
+        for (regular_indices.items, 0..) |file_idx, i| {
+            const filename = files[file_idx];
+            const filename_copy = try allocator.dupe(u8, filename);
+            var result = processOneFile(arena.allocator(), input_dir, output_dir, filename, config, 1);
+            result.filename = filename_copy;
+            file_results[file_idx] = result;
+            _ = arena.reset(.retain_capacity);
+            if (!config.quiet) {
+                std.debug.print("\rProcessing regular: {d}/{d}", .{ i + 1, regular_indices.items.len });
+            }
+        }
+        if (!config.quiet and regular_indices.items.len > 0) {
+            std.debug.print("\n", .{});
+        }
+    }
+
+    // Phase 3b: Process heavy files sequentially with residue-parallel
+    if (heavy_indices.items.len > 0) {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+
+        for (heavy_indices.items, 0..) |file_idx, i| {
+            const filename = files[file_idx];
+            const filename_copy = try allocator.dupe(u8, filename);
+            // Use all threads for residue-level parallelism on heavy files
+            var result = processOneFile(arena.allocator(), input_dir, output_dir, filename, config, n_threads);
+            result.filename = filename_copy;
+            file_results[file_idx] = result;
+            _ = arena.reset(.retain_capacity);
+            if (!config.quiet) {
+                std.debug.print("\rProcessing heavy: {d}/{d}", .{ i + 1, heavy_indices.items.len });
+            }
+        }
+        if (!config.quiet) {
+            std.debug.print("\n", .{});
+        }
+    }
+
+    // Aggregate
+    for (file_results) |result| {
+        if (result.status == .ok) {
+            successful += 1;
+            total_dssp_time_ns += result.dssp_time_ns;
+        } else {
+            failed += 1;
+        }
+    }
+
+    return BatchResult{
+        .total_files = files.len,
+        .successful = successful,
+        .failed = failed,
+        .total_dssp_time_ns = total_dssp_time_ns,
+        .total_time_ns = total_timer.read(),
+        .file_results = file_results,
+        .allocator = allocator,
+    };
+}
+
 /// Run batch processing (main entry point)
 /// Selects strategy based on config.parallelism:
-/// - file: N files in parallel, 1 thread per file (default)
+/// - auto: 3-phase scan/split/process (default)
+/// - file: N files in parallel, 1 thread per file
 /// - residue: 1 file at a time, N threads for accessibility calculation
 pub fn runBatch(
     allocator: Allocator,
@@ -721,6 +914,11 @@ pub fn runBatch(
         config.n_threads;
 
     return switch (config.parallelism) {
+        // 3-phase: scan file sizes, split, process with optimal strategy
+        .auto => if (n_threads <= 1)
+            runBatchSequential(allocator, input_dir, output_dir, config)
+        else
+            runBatchAuto(allocator, input_dir, output_dir, config),
         // File-level parallelism: N files in parallel, 1 thread per file
         .file => if (n_threads <= 1)
             runBatchSequential(allocator, input_dir, output_dir, config)
@@ -737,7 +935,7 @@ test "BatchConfig default values" {
     const config = BatchConfig{};
 
     try std.testing.expectEqual(@as(usize, 0), config.n_threads);
-    try std.testing.expectEqual(Parallelism.file, config.parallelism);
+    try std.testing.expectEqual(Parallelism.auto, config.parallelism);
     try std.testing.expectEqual(InputFormat.auto, config.input_format);
     try std.testing.expectEqual(@as(u32, 3), config.pp_stretch);
     try std.testing.expect(config.calculate_accessibility);
