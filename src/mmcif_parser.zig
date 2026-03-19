@@ -127,22 +127,10 @@ const StructConnColumns = struct {
     }
 };
 
-/// Temporary atom data during parsing
-const TempAtom = struct {
-    chain_id: []const u8,
-    seq_id: i32,
-    comp_id: []const u8,
-    atom_name: []const u8,
-    x: f32,
-    y: f32,
-    z: f32,
-    is_backbone: bool,
-};
-
-/// Residue key for grouping atoms
-const ResidueKey = struct {
-    chain_id: []const u8,
-    seq_id: i32,
+/// Per-residue tracking during streaming parse
+const ResidueParseInfo = struct {
+    sc_start: usize,
+    backbone_count: u8 = 0,
 };
 
 /// mmCIF Parser
@@ -160,18 +148,30 @@ pub const MmcifParser = struct {
     }
 
     /// Parse mmCIF from a string
-    /// Uses optimized single-pass approach: continues from atom_site position
-    /// to find struct_conn, only resets if not found
+    /// Streams atom data directly into Residue structs without intermediate TempAtom buffer
     pub fn parse(self: *MmcifParser, source: []const u8) ParseError!ParseResult {
-        var atoms = std.ArrayListUnmanaged(TempAtom){};
-        defer atoms.deinit(self.allocator);
+        var residues = std.ArrayListUnmanaged(Residue){};
+        defer residues.deinit(self.allocator);
+
+        var side_chains = std.ArrayListUnmanaged(SideChainAtom){};
+        defer side_chains.deinit(self.allocator);
+
+        var res_info = std.ArrayListUnmanaged(ResidueParseInfo){};
+        defer res_info.deinit(self.allocator);
+
+        // Pre-allocate based on file size estimate (~80 bytes per atom line,
+        // ~8 atoms/residue, ~4 side chain atoms per residue)
+        const estimated_atoms = source.len / 80;
+        side_chains.ensureTotalCapacity(self.allocator, estimated_atoms / 2) catch {};
+        residues.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
+        res_info.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
 
         var ss_bonds = std.ArrayListUnmanaged(SSBond){};
         defer ss_bonds.deinit(self.allocator);
 
-        // Parse atom_site
+        // Parse atom_site (streaming into residues)
         var tokenizer = cif.Tokenizer.init(source);
-        try self.parseAtomSite(&tokenizer, &atoms);
+        try self.parseAtomSite(&tokenizer, &residues, &side_chains, &res_info);
 
         // Save position after atom_site parsing
         const pos_after_atom_site = tokenizer.pos;
@@ -186,12 +186,34 @@ pub const MmcifParser = struct {
             try self.parseStructConn(&tokenizer, &ss_bonds);
         }
 
-        if (atoms.items.len == 0) {
+        if (residues.items.len == 0) {
             return ParseError.NoAtomSiteLoop;
         }
 
-        // Group atoms into residues
-        return try self.buildResidues(atoms.items, ss_bonds.items);
+        // Convert to owned slices
+        const owned_residues = residues.toOwnedSlice(self.allocator) catch return ParseError.OutOfMemory;
+        errdefer self.allocator.free(owned_residues);
+
+        const sc_storage = side_chains.toOwnedSlice(self.allocator) catch return ParseError.OutOfMemory;
+        errdefer self.allocator.free(sc_storage);
+
+        // Fix up side_chain slices and complete flag
+        for (owned_residues, 0..) |*res, i| {
+            const info = res_info.items[i];
+            const sc_end = if (i + 1 < res_info.items.len) res_info.items[i + 1].sc_start else sc_storage.len;
+            res.side_chain = sc_storage[info.sc_start..sc_end];
+            res.complete = (info.backbone_count == 4);
+        }
+
+        // Transfer SS bonds ownership
+        const owned_ss = ss_bonds.toOwnedSlice(self.allocator) catch return ParseError.OutOfMemory;
+
+        return ParseResult{
+            .residues = owned_residues,
+            .ss_bonds = owned_ss,
+            .side_chain_storage = sc_storage,
+            .allocator = self.allocator,
+        };
     }
 
     /// Parse mmCIF from a file
@@ -209,8 +231,14 @@ pub const MmcifParser = struct {
         return self.parse(source);
     }
 
-    /// Parse atom_site loop
-    fn parseAtomSite(self: *MmcifParser, tokenizer: *cif.Tokenizer, atoms: *std.ArrayListUnmanaged(TempAtom)) ParseError!void {
+    /// Parse atom_site loop, streaming directly into Residue structs
+    fn parseAtomSite(
+        self: *MmcifParser,
+        tokenizer: *cif.Tokenizer,
+        residues: *std.ArrayListUnmanaged(Residue),
+        side_chains: *std.ArrayListUnmanaged(SideChainAtom),
+        res_info: *std.ArrayListUnmanaged(ResidueParseInfo),
+    ) ParseError!void {
         // Find atom_site loop
         const loop_info = self.findLoop(tokenizer, "_atom_site.") orelse return;
         defer self.allocator.free(loop_info.tags);
@@ -226,6 +254,8 @@ pub const MmcifParser = struct {
 
         var first_alt_loc: ?u8 = null;
         var col: usize = 0;
+        var prev_chain: []const u8 = "";
+        var prev_seq: i32 = std.math.minInt(i32);
 
         while (true) {
             const token = tokenizer.next();
@@ -243,11 +273,7 @@ pub const MmcifParser = struct {
                     if (col >= loop_info.num_cols) {
                         // Complete row - process it
                         if (self.shouldIncludeAtom(row_values, columns, &first_alt_loc)) {
-                            const atom = self.parseAtomRow(row_values, columns) catch {
-                                col = 0;
-                                continue;
-                            };
-                            atoms.append(self.allocator, atom) catch return ParseError.OutOfMemory;
+                            try self.processAtomRow(row_values, columns, residues, side_chains, res_info, &prev_chain, &prev_seq);
                         }
                         col = 0;
                     }
@@ -256,6 +282,101 @@ pub const MmcifParser = struct {
                 .tag => break,
                 else => {},
             }
+        }
+    }
+
+    /// Process a single atom row, streaming directly into the current Residue
+    fn processAtomRow(
+        self: *MmcifParser,
+        row_values: []const []const u8,
+        columns: AtomSiteColumns,
+        residues: *std.ArrayListUnmanaged(Residue),
+        side_chains: *std.ArrayListUnmanaged(SideChainAtom),
+        res_info: *std.ArrayListUnmanaged(ResidueParseInfo),
+        prev_chain: *[]const u8,
+        prev_seq: *i32,
+    ) ParseError!void {
+        // Parse coordinates first - skip row silently if invalid
+        const x = parseFloat(row_values[columns.cartn_x.?]) catch return;
+        const y = parseFloat(row_values[columns.cartn_y.?]) catch return;
+        const z = parseFloat(row_values[columns.cartn_z.?]) catch return;
+
+        var chain_id: []const u8 = "";
+        if (columns.getChainCol()) |col| {
+            const v = row_values[col];
+            if (!cif.isNull(v)) chain_id = v;
+        }
+
+        var seq_id: i32 = 0;
+        if (columns.getResSeqCol()) |col| {
+            const v = row_values[col];
+            if (!cif.isNull(v)) {
+                seq_id = std.fmt.parseInt(i32, v, 10) catch 0;
+            }
+        }
+
+        // Start new residue if key changed
+        if (!std.mem.eql(u8, chain_id, prev_chain.*) or seq_id != prev_seq.*) {
+            var res = Residue{};
+
+            const cid_len = @min(chain_id.len, 4);
+            @memcpy(res.chain_id[0..cid_len], chain_id[0..cid_len]);
+            res.chain_id_len = @intCast(cid_len);
+            res.seq_id = seq_id;
+
+            var comp_id: []const u8 = "UNK";
+            if (columns.getResNameCol()) |col| {
+                const v = row_values[col];
+                if (!cif.isNull(v)) comp_id = v;
+            }
+            const cpd_len = @min(comp_id.len, 4);
+            @memcpy(res.compound_id[0..cpd_len], comp_id[0..cpd_len]);
+            res.compound_id_len = @intCast(cpd_len);
+            res.residue_type = ResidueType.fromCompoundId(comp_id);
+            res.number = std.math.cast(u32, residues.items.len) orelse return ParseError.OutOfMemory;
+
+            residues.append(self.allocator, res) catch return ParseError.OutOfMemory;
+            res_info.append(self.allocator, .{ .sc_start = side_chains.items.len }) catch return ParseError.OutOfMemory;
+
+            prev_chain.* = chain_id;
+            prev_seq.* = seq_id;
+        }
+
+        // Apply atom to current residue
+        var atom_name: []const u8 = "";
+        if (columns.getAtomNameCol()) |col| {
+            const v = row_values[col];
+            if (!cif.isNull(v)) atom_name = v;
+        }
+
+        const pos = Vec3f32{
+            .x = @floatCast(x),
+            .y = @floatCast(y),
+            .z = @floatCast(z),
+        };
+
+        const res = &residues.items[residues.items.len - 1];
+        const info = &res_info.items[res_info.items.len - 1];
+
+        if (std.mem.eql(u8, atom_name, "N")) {
+            res.n = pos;
+            info.backbone_count += 1;
+        } else if (std.mem.eql(u8, atom_name, "CA")) {
+            res.ca = pos;
+            info.backbone_count += 1;
+        } else if (std.mem.eql(u8, atom_name, "C")) {
+            res.c = pos;
+            info.backbone_count += 1;
+        } else if (std.mem.eql(u8, atom_name, "O")) {
+            res.o = pos;
+            info.backbone_count += 1;
+        } else {
+            var sc_atom = SideChainAtom{};
+            const name_len = @min(atom_name.len, 4);
+            @memcpy(sc_atom.name[0..name_len], atom_name[0..name_len]);
+            sc_atom.name_len = @intCast(name_len);
+            sc_atom.pos = pos;
+            side_chains.append(self.allocator, sc_atom) catch return ParseError.OutOfMemory;
         }
     }
 
@@ -290,7 +411,7 @@ pub const MmcifParser = struct {
                     if (col >= loop_info.num_cols) {
                         // Complete row - check if disulfide
                         if (columns.conn_type_id) |type_col| {
-                            if (eqlIgnoreCase(row_values[type_col], "disulf")) {
+                            if (std.ascii.eqlIgnoreCase(row_values[type_col], "disulf")) {
                                 if (self.parseSSBondRow(row_values, columns)) |bond| {
                                     ss_bonds.append(self.allocator, bond) catch return ParseError.OutOfMemory;
                                 }
@@ -342,7 +463,7 @@ pub const MmcifParser = struct {
                     tags.clearRetainingCapacity();
                 },
                 .tag => |tag| {
-                    if (startsWithIgnoreCase(tag, prefix)) {
+                    if (std.ascii.startsWithIgnoreCase(tag, prefix)) {
                         in_target_loop = true;
                         tags.append(self.allocator, tag) catch return null;
                     } else if (in_target_loop) {
@@ -398,37 +519,37 @@ pub const MmcifParser = struct {
             if (tag.len <= prefix.len) continue;
             const field = tag[prefix.len..];
 
-            if (eqlIgnoreCase(field, "Cartn_x")) {
+            if (std.ascii.eqlIgnoreCase(field, "Cartn_x")) {
                 columns.cartn_x = i;
-            } else if (eqlIgnoreCase(field, "Cartn_y")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "Cartn_y")) {
                 columns.cartn_y = i;
-            } else if (eqlIgnoreCase(field, "Cartn_z")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "Cartn_z")) {
                 columns.cartn_z = i;
-            } else if (eqlIgnoreCase(field, "type_symbol")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "type_symbol")) {
                 columns.type_symbol = i;
-            } else if (eqlIgnoreCase(field, "label_atom_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "label_atom_id")) {
                 columns.label_atom_id = i;
-            } else if (eqlIgnoreCase(field, "auth_atom_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "auth_atom_id")) {
                 columns.auth_atom_id = i;
-            } else if (eqlIgnoreCase(field, "label_comp_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "label_comp_id")) {
                 columns.label_comp_id = i;
-            } else if (eqlIgnoreCase(field, "auth_comp_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "auth_comp_id")) {
                 columns.auth_comp_id = i;
-            } else if (eqlIgnoreCase(field, "label_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "label_asym_id")) {
                 columns.label_asym_id = i;
-            } else if (eqlIgnoreCase(field, "auth_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "auth_asym_id")) {
                 columns.auth_asym_id = i;
-            } else if (eqlIgnoreCase(field, "label_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "label_seq_id")) {
                 columns.label_seq_id = i;
-            } else if (eqlIgnoreCase(field, "auth_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "auth_seq_id")) {
                 columns.auth_seq_id = i;
-            } else if (eqlIgnoreCase(field, "pdbx_PDB_ins_code")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "pdbx_PDB_ins_code")) {
                 columns.pdbx_pdb_ins_code = i;
-            } else if (eqlIgnoreCase(field, "group_PDB")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "group_PDB")) {
                 columns.group_pdb = i;
-            } else if (eqlIgnoreCase(field, "label_alt_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "label_alt_id")) {
                 columns.label_alt_id = i;
-            } else if (eqlIgnoreCase(field, "pdbx_PDB_model_num")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "pdbx_PDB_model_num")) {
                 columns.pdbx_pdb_model_num = i;
             }
         }
@@ -447,23 +568,23 @@ pub const MmcifParser = struct {
             if (tag.len <= prefix.len) continue;
             const field = tag[prefix.len..];
 
-            if (eqlIgnoreCase(field, "conn_type_id")) {
+            if (std.ascii.eqlIgnoreCase(field, "conn_type_id")) {
                 columns.conn_type_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr1_label_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr1_label_asym_id")) {
                 columns.ptnr1_label_asym_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr1_auth_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr1_auth_asym_id")) {
                 columns.ptnr1_auth_asym_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr1_label_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr1_label_seq_id")) {
                 columns.ptnr1_label_seq_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr1_auth_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr1_auth_seq_id")) {
                 columns.ptnr1_auth_seq_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr2_label_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr2_label_asym_id")) {
                 columns.ptnr2_label_asym_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr2_auth_asym_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr2_auth_asym_id")) {
                 columns.ptnr2_auth_asym_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr2_label_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr2_label_seq_id")) {
                 columns.ptnr2_label_seq_id = i;
-            } else if (eqlIgnoreCase(field, "ptnr2_auth_seq_id")) {
+            } else if (std.ascii.eqlIgnoreCase(field, "ptnr2_auth_seq_id")) {
                 columns.ptnr2_auth_seq_id = i;
             }
         }
@@ -523,56 +644,6 @@ pub const MmcifParser = struct {
         return true;
     }
 
-    /// Parse a single atom row
-    fn parseAtomRow(self: *MmcifParser, row_values: []const []const u8, columns: AtomSiteColumns) !TempAtom {
-        _ = self;
-        const x = try parseFloat(row_values[columns.cartn_x.?]);
-        const y = try parseFloat(row_values[columns.cartn_y.?]);
-        const z = try parseFloat(row_values[columns.cartn_z.?]);
-
-        var chain_id: []const u8 = "";
-        if (columns.getChainCol()) |col| {
-            const c = row_values[col];
-            if (!cif.isNull(c)) chain_id = c;
-        }
-
-        var seq_id: i32 = 0;
-        if (columns.getResSeqCol()) |col| {
-            const s = row_values[col];
-            if (!cif.isNull(s)) {
-                seq_id = std.fmt.parseInt(i32, s, 10) catch 0;
-            }
-        }
-
-        var comp_id: []const u8 = "UNK";
-        if (columns.getResNameCol()) |col| {
-            const c = row_values[col];
-            if (!cif.isNull(c)) comp_id = c;
-        }
-
-        var atom_name: []const u8 = "";
-        if (columns.getAtomNameCol()) |col| {
-            const a = row_values[col];
-            if (!cif.isNull(a)) atom_name = a;
-        }
-
-        const is_backbone = std.mem.eql(u8, atom_name, "N") or
-            std.mem.eql(u8, atom_name, "CA") or
-            std.mem.eql(u8, atom_name, "C") or
-            std.mem.eql(u8, atom_name, "O");
-
-        return TempAtom{
-            .chain_id = chain_id,
-            .seq_id = seq_id,
-            .comp_id = comp_id,
-            .atom_name = atom_name,
-            .x = @floatCast(x),
-            .y = @floatCast(y),
-            .z = @floatCast(z),
-            .is_backbone = is_backbone,
-        };
-    }
-
     /// Parse a single SS bond row
     fn parseSSBondRow(self: *MmcifParser, row_values: []const []const u8, columns: StructConnColumns) ?SSBond {
         _ = self;
@@ -614,121 +685,6 @@ pub const MmcifParser = struct {
 
         return bond;
     }
-
-    /// Build Residue structs from collected atoms
-    fn buildResidues(self: *MmcifParser, atoms: []const TempAtom, ss_bond_list: []const SSBond) ParseError!ParseResult {
-        // Group atoms by (chain_id, seq_id)
-        // Use a simple linear scan since atoms are typically in order
-        var residue_starts = std.ArrayListUnmanaged(usize){};
-        defer residue_starts.deinit(self.allocator);
-
-        var prev_chain: []const u8 = "";
-        var prev_seq: i32 = std.math.minInt(i32);
-
-        for (atoms, 0..) |atom, i| {
-            if (!std.mem.eql(u8, atom.chain_id, prev_chain) or atom.seq_id != prev_seq) {
-                residue_starts.append(self.allocator, i) catch return ParseError.OutOfMemory;
-                prev_chain = atom.chain_id;
-                prev_seq = atom.seq_id;
-            }
-        }
-
-        const num_residues = residue_starts.items.len;
-        if (num_residues == 0) {
-            return ParseError.NoAtomSiteLoop;
-        }
-
-        // Count side chain atoms
-        var total_side_chain: usize = 0;
-        for (atoms) |atom| {
-            if (!atom.is_backbone) total_side_chain += 1;
-        }
-
-        // Allocate residues and side chain storage
-        const residues = self.allocator.alloc(Residue, num_residues) catch return ParseError.OutOfMemory;
-        errdefer self.allocator.free(residues);
-
-        const side_chain_storage = self.allocator.alloc(SideChainAtom, total_side_chain) catch return ParseError.OutOfMemory;
-        errdefer self.allocator.free(side_chain_storage);
-
-        var sc_offset: usize = 0;
-
-        for (residue_starts.items, 0..) |start, res_idx| {
-            const end = if (res_idx + 1 < residue_starts.items.len)
-                residue_starts.items[res_idx + 1]
-            else
-                atoms.len;
-
-            var res = Residue{};
-            const first_atom = atoms[start];
-
-            // Chain ID
-            const cid_len = @min(first_atom.chain_id.len, 4);
-            @memcpy(res.chain_id[0..cid_len], first_atom.chain_id[0..cid_len]);
-            res.chain_id_len = @intCast(cid_len);
-
-            // Sequence ID
-            res.seq_id = first_atom.seq_id;
-
-            // Compound ID
-            const cpd_len = @min(first_atom.comp_id.len, 4);
-            @memcpy(res.compound_id[0..cpd_len], first_atom.comp_id[0..cpd_len]);
-            res.compound_id_len = @intCast(cpd_len);
-
-            // Residue type
-            res.residue_type = ResidueType.fromCompoundId(first_atom.comp_id);
-
-            // Sequential number - use safe cast for defensive programming
-            res.number = std.math.cast(u32, res_idx) orelse return ParseError.OutOfMemory;
-
-            // Process atoms for this residue
-            var atom_count: u8 = 0;
-            const sc_start = sc_offset;
-
-            for (atoms[start..end]) |atom| {
-                const pos = Vec3f32{ .x = atom.x, .y = atom.y, .z = atom.z };
-
-                if (std.mem.eql(u8, atom.atom_name, "N")) {
-                    res.n = pos;
-                    atom_count += 1;
-                } else if (std.mem.eql(u8, atom.atom_name, "CA")) {
-                    res.ca = pos;
-                    atom_count += 1;
-                } else if (std.mem.eql(u8, atom.atom_name, "C")) {
-                    res.c = pos;
-                    atom_count += 1;
-                } else if (std.mem.eql(u8, atom.atom_name, "O")) {
-                    res.o = pos;
-                    atom_count += 1;
-                } else {
-                    // Side chain atom
-                    var sc_atom = SideChainAtom{};
-                    const name_len = @min(atom.atom_name.len, 4);
-                    @memcpy(sc_atom.name[0..name_len], atom.atom_name[0..name_len]);
-                    sc_atom.name_len = @intCast(name_len);
-                    sc_atom.pos = pos;
-                    side_chain_storage[sc_offset] = sc_atom;
-                    sc_offset += 1;
-                }
-            }
-
-            res.complete = (atom_count == 4);
-            res.side_chain = side_chain_storage[sc_start..sc_offset];
-            residues[res_idx] = res;
-        }
-
-        // Copy SS bonds
-        const ss_bonds = self.allocator.alloc(SSBond, ss_bond_list.len) catch return ParseError.OutOfMemory;
-        errdefer self.allocator.free(ss_bonds);
-        @memcpy(ss_bonds, ss_bond_list);
-
-        return ParseResult{
-            .residues = residues,
-            .ss_bonds = ss_bonds,
-            .side_chain_storage = side_chain_storage,
-            .allocator = self.allocator,
-        };
-    }
 };
 
 /// Parse a float from a string, handling CIF null values and uncertainty notation
@@ -749,28 +705,6 @@ fn parseFloat(s: []const u8) !f64 {
     return std.fmt.parseFloat(f64, s[0..end]) catch {
         return ParseError.InvalidCoordinate;
     };
-}
-
-/// Case-insensitive string comparison
-fn eqlIgnoreCase(a: []const u8, b: []const u8) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |ca, cb| {
-        if (std.ascii.toLower(ca) != std.ascii.toLower(cb)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/// Case-insensitive prefix check
-fn startsWithIgnoreCase(haystack: []const u8, prefix: []const u8) bool {
-    if (haystack.len < prefix.len) return false;
-    for (haystack[0..prefix.len], prefix) |h, p| {
-        if (std.ascii.toLower(h) != std.ascii.toLower(p)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 // ============================================================================
