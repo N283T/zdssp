@@ -1,7 +1,10 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const flate = std.compress.flate;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+
+const is_windows = builtin.os.tag == .windows;
 
 /// Gzip magic bytes
 const GZIP_MAGIC: [2]u8 = .{ 0x1f, 0x8b };
@@ -48,9 +51,96 @@ pub fn decompress(allocator: Allocator, compressed: []const u8, max_decompressed
     return decompressed;
 }
 
+/// A read-only file region backed by mmap (POSIX) or heap allocation (Windows/gzip).
+///
+/// For non-compressed files on POSIX, uses zero-copy mmap for reduced memory overhead.
+/// For compressed files or Windows, uses heap-allocated decompressed/read data.
+/// Reference: freesasa-zig/src/mmap_reader.zig
+pub const MappedFile = struct {
+    data: []const u8,
+    /// Non-null only when data is heap-allocated (gzip or Windows fallback)
+    heap_allocator: ?Allocator,
+    /// Non-null only when data is mmap'd (POSIX, non-compressed)
+    mmap_ptr: ?[*]align(std.heap.page_size_min) const u8,
+    mmap_len: usize,
+
+    pub fn deinit(self: MappedFile) void {
+        if (self.heap_allocator) |alloc| {
+            alloc.free(self.data);
+        } else if (self.mmap_ptr) |ptr| {
+            if (self.mmap_len > 0) {
+                std.posix.munmap(@as([*]align(std.heap.page_size_min) u8, @ptrCast(@constCast(ptr)))[0..self.mmap_len]);
+            }
+        }
+    }
+};
+
+/// Read a file, using mmap for non-compressed files (zero-copy on POSIX).
+/// Returns MappedFile; caller must call deinit().
+pub fn readFileMapped(allocator: Allocator, path: []const u8, max_size: usize) !MappedFile {
+    const file = try std.fs.cwd().openFile(path, .{});
+    defer file.close();
+
+    // Check if gzip by reading first 2 bytes
+    var magic: [2]u8 = undefined;
+    const bytes_read = file.read(&magic) catch 0;
+
+    if (bytes_read >= 2 and magic[0] == GZIP_MAGIC[0] and magic[1] == GZIP_MAGIC[1]) {
+        // Gzip compressed: read entire file and decompress
+        try file.seekTo(0);
+        const raw_data = try file.readToEndAlloc(allocator, max_size);
+        defer allocator.free(raw_data);
+        const decompressed = try decompress(allocator, raw_data, max_size);
+        return MappedFile{
+            .data = decompressed,
+            .heap_allocator = allocator,
+            .mmap_ptr = null,
+            .mmap_len = 0,
+        };
+    }
+
+    // Non-compressed: use mmap on POSIX, readAlloc on Windows
+    if (comptime is_windows) {
+        try file.seekTo(0);
+        const data = try file.readToEndAlloc(allocator, max_size);
+        return MappedFile{
+            .data = data,
+            .heap_allocator = allocator,
+            .mmap_ptr = null,
+            .mmap_len = 0,
+        };
+    } else {
+        const stat = try file.stat();
+        const size: usize = std.math.cast(usize, stat.size) orelse return error.FileTooBig;
+        if (size == 0) {
+            return MappedFile{
+                .data = "",
+                .heap_allocator = null,
+                .mmap_ptr = null,
+                .mmap_len = 0,
+            };
+        }
+
+        const mapped = try std.posix.mmap(
+            null,
+            size,
+            std.posix.PROT.READ,
+            .{ .TYPE = .PRIVATE },
+            file.handle,
+            0,
+        );
+        return MappedFile{
+            .data = mapped,
+            .heap_allocator = null,
+            .mmap_ptr = mapped.ptr,
+            .mmap_len = size,
+        };
+    }
+}
+
 /// Read a file and decompress if it's gzip compressed.
-/// Returns the file contents (decompressed if necessary).
-/// Caller owns the returned memory.
+/// Returns heap-allocated data. Caller owns the returned memory.
+/// Legacy API — prefer readFileMapped for batch processing.
 pub fn readFileMaybeCompressed(allocator: Allocator, path: []const u8, max_size: usize) ![]u8 {
     // Read raw file contents
     const raw_data = try std.fs.cwd().readFileAlloc(allocator, path, max_size);
