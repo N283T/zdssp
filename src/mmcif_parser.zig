@@ -164,6 +164,7 @@ pub const MmcifParser = struct {
         const estimated_atoms = source.len / 80;
         side_chains.ensureTotalCapacity(self.allocator, estimated_atoms / 2) catch {};
         residues.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
+        res_info.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
 
         var ss_bonds = std.ArrayListUnmanaged(SSBond){};
         defer ss_bonds.deinit(self.allocator);
@@ -204,10 +205,8 @@ pub const MmcifParser = struct {
             res.complete = (info.backbone_count == 4);
         }
 
-        // Copy SS bonds
-        const owned_ss = self.allocator.alloc(SSBond, ss_bonds.items.len) catch return ParseError.OutOfMemory;
-        errdefer self.allocator.free(owned_ss);
-        @memcpy(owned_ss, ss_bonds.items);
+        // Transfer SS bonds ownership
+        const owned_ss = ss_bonds.toOwnedSlice(self.allocator) catch return ParseError.OutOfMemory;
 
         return ParseResult{
             .residues = owned_residues,
