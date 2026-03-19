@@ -27,7 +27,7 @@ pub const Config = struct {
     n_threads: usize = 0, // 0 = auto-detect
     // Batch mode options
     output_dir: ?[]const u8 = null,
-    parallelism: batch.Parallelism = .auto,
+    parallelism: batch.Parallelism = .file,
     quiet: bool = false,
     recursive: bool = false,
 };
@@ -99,15 +99,13 @@ pub fn parseArgs(args: []const []const u8) ?Config {
             config.output_dir = args[i];
         } else if (std.mem.eql(u8, arg, "--parallelism")) {
             i += 1;
-            if (i >= args.len) fatal("--parallelism requires 'auto', 'file', or 'residue'");
-            if (std.mem.eql(u8, args[i], "auto")) {
-                config.parallelism = .auto;
-            } else if (std.mem.eql(u8, args[i], "file")) {
+            if (i >= args.len) fatal("--parallelism requires 'file' or 'residue'");
+            if (std.mem.eql(u8, args[i], "file")) {
                 config.parallelism = .file;
             } else if (std.mem.eql(u8, args[i], "residue")) {
                 config.parallelism = .residue;
             } else {
-                fatal("--parallelism must be 'auto', 'file', or 'residue'");
+                fatal("--parallelism must be 'file' or 'residue'");
             }
         } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
             config.quiet = true;
@@ -180,7 +178,7 @@ pub fn printUsage() void {
         \\
         \\Batch mode options (when input is a directory):
         \\      --output-dir DIR   Output directory for batch results
-        \\      --parallelism MODE Parallelism: auto (default), file, or residue
+        \\      --parallelism MODE Parallelism: file (default) or residue
         \\  -r, --recursive        Recursively scan subdirectories
         \\  -q, --quiet            Suppress progress output
         \\
