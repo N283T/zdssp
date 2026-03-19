@@ -5,6 +5,7 @@ const json_parser = @import("json_parser.zig");
 const mmcif_parser = @import("mmcif_parser.zig");
 const pdb_parser = @import("pdb_parser.zig");
 const gzip = @import("gzip.zig");
+const thread_pool_mod = @import("thread_pool.zig");
 
 const Allocator = std.mem.Allocator;
 const DsspResult = dssp.DsspResult;
@@ -524,80 +525,66 @@ pub fn runBatchSequential(
     };
 }
 
-/// Shared context for parallel workers.
-/// Thread safety notes:
-/// - `files`, `input_dir`, `output_dir`, `config` are read-only after initialization
-/// - `results` is written by multiple threads but each index is unique per thread
-/// - `result_allocator` must be thread-safe (e.g., GeneralPurposeAllocator with default config)
-/// - `next_file` and `processed_count` use atomic operations
-const ParallelContext = struct {
+/// Shared context for parallel batch workers (read-only after initialization).
+/// Thread safety: `result_allocator` must be thread-safe (e.g., GPA with default config).
+/// `processed_count` uses atomic operations for progress monitoring.
+const BatchWorkerContext = struct {
     files: []const []const u8,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
-    results: []FileResult,
     /// Must be thread-safe. GPA with default config is thread-safe.
     result_allocator: Allocator,
-    next_file: std.atomic.Value(usize),
-    processed_count: std.atomic.Value(usize),
+    processed_count: *std.atomic.Value(usize),
 };
 
-/// Worker thread function for parallel batch processing
-fn parallelWorker(ctx: *ParallelContext) void {
-    // Each thread gets its own arena allocator
+/// Worker function for ThreadPool-based parallel batch processing.
+/// Each call processes a single file (chunk_size=1).
+fn batchWorker(ctx: BatchWorkerContext, start: usize, end: usize) FileResult {
+    _ = end; // chunk_size=1, so end == start + 1
+
+    const filename = ctx.files[start];
+
+    // Copy filename to result allocator (thread-safe: GPA).
+    // If even zero-byte alloc fails, OOM is catastrophic and unrecoverable.
+    const filename_copy = ctx.result_allocator.dupe(u8, filename) catch {
+        const empty = ctx.result_allocator.alloc(u8, 0) catch
+            @panic("out of memory: cannot allocate 0 bytes for error result");
+        _ = ctx.processed_count.fetchAdd(1, .monotonic);
+        return FileResult{
+            .filename = empty,
+            .n_residues = 0,
+            .dssp_time_ns = 0,
+            .status = .err,
+        };
+    };
+
+    // Each invocation gets its own arena
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
 
-    while (true) {
-        // Atomically grab the next file index
-        const file_idx = ctx.next_file.fetchAdd(1, .seq_cst);
+    var result = processOneFile(
+        arena.allocator(),
+        ctx.input_dir,
+        ctx.output_dir,
+        filename,
+        ctx.config,
+        1, // single-threaded DSSP per file
+    );
+    result.filename = filename_copy;
 
-        if (file_idx >= ctx.files.len) {
-            break; // No more files
-        }
+    _ = ctx.processed_count.fetchAdd(1, .monotonic);
+    return result;
+}
 
-        const filename = ctx.files[file_idx];
-
-        // Copy filename to result allocator (thread-safe: each index is unique)
-        const filename_copy = ctx.result_allocator.dupe(u8, filename) catch {
-            // Fallback: allocate empty owned slice for deinit compatibility
-            const empty = ctx.result_allocator.alloc(u8, 0) catch {
-                // Critical allocation failure - skip file
-                _ = ctx.processed_count.fetchAdd(1, .seq_cst);
-                _ = arena.reset(.retain_capacity);
-                continue;
-            };
-            ctx.results[file_idx] = FileResult{
-                .filename = empty,
-                .n_residues = 0,
-                .dssp_time_ns = 0,
-                .status = .err,
-            };
-            _ = ctx.processed_count.fetchAdd(1, .seq_cst);
-            _ = arena.reset(.retain_capacity);
-            continue;
-        };
-
-        // Process file (single-threaded DSSP per file in file-parallel mode)
-        var result = processOneFile(
-            arena.allocator(),
-            ctx.input_dir,
-            ctx.output_dir,
-            filename,
-            ctx.config,
-            1, // single-threaded DSSP per file
-        );
-        result.filename = filename_copy;
-
-        // Store result (thread-safe: each index is unique)
-        ctx.results[file_idx] = result;
-
-        // Update progress counter
-        _ = ctx.processed_count.fetchAdd(1, .seq_cst);
-
-        // Reset arena for next file
-        _ = arena.reset(.retain_capacity);
+/// Progress monitoring thread — polls processed_count and prints status.
+fn progressMonitor(processed_count: *std.atomic.Value(usize), total: usize) void {
+    while (processed_count.load(.monotonic) < total) {
+        const processed = processed_count.load(.monotonic);
+        std.debug.print("\rProcessing: {d}/{d}", .{ processed, total });
+        std.Thread.sleep(50 * std.time.ns_per_ms);
     }
+    std.debug.print("\rProcessing: {d}/{d}\n", .{ total, total });
 }
 
 /// Run batch processing in parallel
@@ -651,41 +638,44 @@ pub fn runBatchParallel(
         return runBatchSequential(allocator, input_dir, output_dir, config);
     }
 
-    // Create shared context
-    var ctx = ParallelContext{
+    // Set up shared context
+    var processed_count = std.atomic.Value(usize).init(0);
+    const ctx = BatchWorkerContext{
         .files = files,
         .input_dir = input_dir,
         .output_dir = output_dir,
         .config = config,
-        .results = file_results,
         .result_allocator = allocator,
-        .next_file = std.atomic.Value(usize).init(0),
-        .processed_count = std.atomic.Value(usize).init(0),
+        .processed_count = &processed_count,
     };
 
-    // Spawn worker threads
+    // Create thread pool (chunk_size=1: one file per work unit)
     const actual_threads = @min(n_threads, files.len);
-    const threads = try allocator.alloc(std.Thread, actual_threads);
-    defer allocator.free(threads);
+    var pool = try thread_pool_mod.ThreadPool(BatchWorkerContext, FileResult).init(
+        allocator, actual_threads, batchWorker, ctx, files.len, 1,
+    );
+    defer pool.deinit();
 
-    for (threads) |*thread| {
-        thread.* = try std.Thread.spawn(.{}, parallelWorker, .{&ctx});
-    }
-
-    // Progress monitoring (optional)
-    if (!config.quiet) {
-        while (ctx.processed_count.load(.seq_cst) < files.len) {
-            const processed = ctx.processed_count.load(.seq_cst);
-            std.debug.print("\rProcessing: {d}/{d}", .{ processed, files.len });
-            std.Thread.sleep(50 * std.time.ns_per_ms); // 50ms update interval
+    // Spawn progress monitor before starting pool
+    const progress_thread = if (!config.quiet)
+        std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, files.len }) catch |err| blk: {
+            std.debug.print("Warning: could not start progress monitor: {}\n", .{err});
+            break :blk null;
         }
-        std.debug.print("\rProcessing: {d}/{d}\n", .{ files.len, files.len });
+    else
+        null;
+
+    try pool.run();
+
+    // Join progress monitor
+    if (progress_thread) |pt| {
+        pt.join();
     }
 
-    // Wait for all threads to complete
-    for (threads) |thread| {
-        thread.join();
-    }
+    // Copy results from pool (pool.deinit() will free its internal storage)
+    const pool_results = pool.getResults();
+    std.debug.assert(pool_results.len == file_results.len);
+    @memcpy(file_results, pool_results);
 
     // Aggregate results
     var total_dssp_time_ns: u64 = 0;

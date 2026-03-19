@@ -5,6 +5,7 @@ const types = @import("types.zig");
 const residue_mod = @import("residue.zig");
 const neighbor_list_mod = @import("neighbor_list.zig");
 const simd = @import("simd.zig");
+const thread_pool_mod = @import("thread_pool.zig");
 
 const Vec3f32 = types.Vec3f32;
 const Residue = residue_mod.Residue;
@@ -666,42 +667,32 @@ pub fn calculateAccessibilitiesParallel(residues: []Residue, allocator: Allocato
     const results = try allocator.alloc(f32, n);
     defer allocator.free(results);
 
-    // Use std.Thread for parallel execution
+    // Parallel execution via ThreadPool
     const n_threads = @min(requested_threads, cpu_count);
     const chunk_size = (n + n_threads - 1) / n_threads;
 
-    var threads = try allocator.alloc(std.Thread, n_threads);
-    defer allocator.free(threads);
+    const ctx = ParallelContext{
+        .residues = residues,
+        .residue_neighbors = residue_neighbors,
+        .residue_aabbs = residue_aabbs,
+        .results = results,
+        .allocator = allocator,
+    };
 
-    var active_threads: usize = 0;
-    errdefer {
-        for (threads[0..active_threads]) |t| {
-            t.join();
+    // Worker writes directly to ctx.results; pool result type is unused
+    const Unit = struct {};
+    const work_fn = struct {
+        fn call(c: ParallelContext, start: usize, end: usize) Unit {
+            parallelWorker(c, start, end);
+            return .{};
         }
-    }
+    }.call;
 
-    // Spawn worker threads
-    for (0..n_threads) |t| {
-        const start = t * chunk_size;
-        if (start >= n) break;
-        const end = @min(start + chunk_size, n);
-
-        const ctx = ParallelContext{
-            .residues = residues,
-            .residue_neighbors = residue_neighbors,
-            .residue_aabbs = residue_aabbs,
-            .results = results,
-            .allocator = allocator,
-        };
-
-        threads[t] = try std.Thread.spawn(.{}, parallelWorker, .{ ctx, start, end });
-        active_threads += 1;
-    }
-
-    // Wait for all threads
-    for (threads[0..active_threads]) |t| {
-        t.join();
-    }
+    var pool = try thread_pool_mod.ThreadPool(ParallelContext, Unit).init(
+        allocator, n_threads, work_fn, ctx, n, chunk_size,
+    );
+    defer pool.deinit();
+    try pool.run();
 
     // Copy results back to residues
     for (residues, 0..) |*res, i| {
