@@ -457,8 +457,9 @@ pub fn runBatchSequential(
         try std.fs.cwd().makePath(out_dir);
     }
 
-    // Allocate results
+    // Allocate and zero-initialize results (defensive against skipped slots on OOM)
     const file_results = try allocator.alloc(FileResult, files.len);
+    @memset(file_results, FileResult{ .filename = "", .n_residues = 0, .dssp_time_ns = 0, .status = .err });
     errdefer allocator.free(file_results);
 
     // Determine thread count for residue-level parallelism
@@ -633,8 +634,9 @@ pub fn runBatchParallel(
         try std.fs.cwd().makePath(out_dir);
     }
 
-    // Allocate results
+    // Allocate and zero-initialize results (defensive against skipped slots on OOM)
     const file_results = try allocator.alloc(FileResult, files.len);
+    @memset(file_results, FileResult{ .filename = "", .n_residues = 0, .dssp_time_ns = 0, .status = .err });
     errdefer allocator.free(file_results);
 
     // Determine thread count
@@ -667,8 +669,16 @@ pub fn runBatchParallel(
     const threads = try allocator.alloc(std.Thread, actual_threads);
     defer allocator.free(threads);
 
+    var spawned: usize = 0;
+    errdefer {
+        for (threads[0..spawned]) |thread| {
+            thread.join();
+        }
+    }
+
     for (threads) |*thread| {
         thread.* = try std.Thread.spawn(.{}, parallelWorker, .{&ctx});
+        spawned += 1;
     }
 
     // Progress monitoring from main thread
