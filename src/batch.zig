@@ -754,15 +754,19 @@ fn runBatchAuto(
     var heavy_indices = std.ArrayListUnmanaged(usize){};
     defer heavy_indices.deinit(allocator);
 
-    var dir = std.fs.cwd().openDir(input_dir, .{}) catch {
-        // Fallback: treat all files as regular
+    var dir = std.fs.cwd().openDir(input_dir, .{}) catch |err| {
+        if (!config.quiet) {
+            std.debug.print("Warning: could not open '{s}' for stat ({}) — falling back to file-parallel mode\n", .{ input_dir, err });
+        }
         return runBatchParallel(allocator, input_dir, output_dir, config);
     };
     defer dir.close();
 
     for (files, 0..) |filename, i| {
-        const stat = dir.statFile(filename) catch {
-            // Can't stat — treat as regular
+        const stat = dir.statFile(filename) catch |err| {
+            if (!config.quiet) {
+                std.debug.print("Warning: cannot stat '{s}': {} — treating as regular\n", .{ filename, err });
+            }
             try regular_indices.append(allocator, i);
             continue;
         };
@@ -781,8 +785,9 @@ fn runBatchAuto(
         });
     }
 
-    // Allocate results for all files
+    // Allocate and zero-initialize results (defensive against missing index entries)
     const file_results = try allocator.alloc(FileResult, files.len);
+    @memset(file_results, FileResult{ .filename = "", .n_residues = 0, .dssp_time_ns = 0, .status = .err });
     errdefer allocator.free(file_results);
 
     var total_dssp_time_ns: u64 = 0;
