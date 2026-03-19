@@ -13,6 +13,7 @@ pub const accessibility = @import("accessibility.zig");
 pub const json_writer = @import("json_writer.zig");
 pub const neighbor_list = @import("neighbor_list.zig");
 pub const simd = @import("simd.zig");
+pub const thread_pool = @import("thread_pool.zig");
 pub const batch = @import("batch.zig");
 pub const gzip = @import("gzip.zig");
 
@@ -43,6 +44,7 @@ test {
     _ = json_writer;
     _ = neighbor_list;
     _ = simd;
+    _ = thread_pool;
     _ = batch;
     _ = gzip;
 }
