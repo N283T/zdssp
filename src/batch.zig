@@ -545,17 +545,11 @@ fn batchWorker(ctx: BatchWorkerContext, start: usize, end: usize) FileResult {
 
     const filename = ctx.files[start];
 
-    // Copy filename to result allocator (thread-safe: GPA)
+    // Copy filename to result allocator (thread-safe: GPA).
+    // If even zero-byte alloc fails, OOM is catastrophic and unrecoverable.
     const filename_copy = ctx.result_allocator.dupe(u8, filename) catch {
-        const empty = ctx.result_allocator.alloc(u8, 0) catch {
-            _ = ctx.processed_count.fetchAdd(1, .monotonic);
-            return FileResult{
-                .filename = &.{},
-                .n_residues = 0,
-                .dssp_time_ns = 0,
-                .status = .err,
-            };
-        };
+        const empty = ctx.result_allocator.alloc(u8, 0) catch
+            @panic("out of memory: cannot allocate 0 bytes for error result");
         _ = ctx.processed_count.fetchAdd(1, .monotonic);
         return FileResult{
             .filename = empty,
@@ -664,7 +658,10 @@ pub fn runBatchParallel(
 
     // Spawn progress monitor before starting pool
     const progress_thread = if (!config.quiet)
-        std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, files.len }) catch null
+        std.Thread.spawn(.{}, progressMonitor, .{ &processed_count, files.len }) catch |err| blk: {
+            std.debug.print("Warning: could not start progress monitor: {}\n", .{err});
+            break :blk null;
+        }
     else
         null;
 
@@ -677,6 +674,7 @@ pub fn runBatchParallel(
 
     // Copy results from pool (pool.deinit() will free its internal storage)
     const pool_results = pool.getResults();
+    std.debug.assert(pool_results.len == file_results.len);
     @memcpy(file_results, pool_results);
 
     // Aggregate results
