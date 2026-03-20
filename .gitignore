@@ -2,7 +2,7 @@
 zig-out/
 vendor/
 test_data/
-plans/archive/
+plans/
 
 # Benchmark data (large, generated)
 benchmarks/inputs/*.json
