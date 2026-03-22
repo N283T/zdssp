@@ -60,6 +60,8 @@ fn isNearThreshold(res: *const Residue) bool {
 pub const OutputFormat = enum {
     json,
     legacy,
+    csv,
+    tsv,
 };
 
 // ---------------------------------------------------------------------------
@@ -341,6 +343,61 @@ fn writeAngleLegacy(writer: anytype, value: ?f32, precision: usize) !void {
 }
 
 // ---------------------------------------------------------------------------
+// CSV/TSV output
+// ---------------------------------------------------------------------------
+
+/// Write DSSP result as CSV or TSV.
+/// Column abbreviations: aa = residue type (single letter), ss = secondary structure
+/// (matches DSSP convention: H=helix, E=strand, T=turn, S=bend, B=bridge, G=3-10, I=pi, P=ppII, space=loop)
+pub fn writeCsv(writer: anytype, result: *const DsspResult, delimiter: u8) !void {
+    const d: [1]u8 = .{delimiter};
+    const sep = &d;
+
+    // Header
+    const columns = [_][]const u8{ "chain_id", "seq_id", "compound_id", "aa", "ss", "acc", "phi", "psi", "omega", "tco", "kappa", "alpha" };
+    for (columns, 0..) |col, i| {
+        if (i > 0) try writer.writeAll(sep);
+        try writer.writeAll(col);
+    }
+    try writer.writeAll("\n");
+
+    // Data rows
+    for (result.residues) |res| {
+        try writer.writeAll(res.getChainId());
+        try writer.writeAll(sep);
+        try writer.print("{d}", .{res.seq_id});
+        try writer.writeAll(sep);
+        try writer.writeAll(res.getCompoundId());
+        try writer.writeAll(sep);
+        try writer.writeByte(res.residue_type.toChar());
+        try writer.writeAll(sep);
+        try writer.writeByte(res.secondary_structure.toChar());
+        try writer.writeAll(sep);
+        try writer.print("{d:.1}", .{res.accessibility});
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.phi);
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.psi);
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.omega);
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.tco);
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.kappa);
+        try writer.writeAll(sep);
+        try writeAngleCsv(writer, res.alpha);
+        try writer.writeAll("\n");
+    }
+}
+
+fn writeAngleCsv(writer: anytype, value: ?f32) !void {
+    if (value) |v| {
+        try writer.print("{d:.1}", .{v});
+    }
+    // null = empty field
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -595,4 +652,64 @@ test "getThresholdMargin - edge cases" {
     res_far_threshold.hbond_acceptor[0] = .{ .residue_index = 2, .energy = -2.0 };
     try std.testing.expectApproxEqAbs(@as(f32, 1.5), getThresholdMargin(&res_far_threshold).?, 1e-6);
     try std.testing.expect(!isNearThreshold(&res_far_threshold));
+}
+
+test "writeCsv - header and data" {
+    const allocator = std.testing.allocator;
+
+    var residues = [_]Residue{
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 1,
+            .compound_id = .{ 'A', 'L', 'A', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .ala,
+            .secondary_structure = .alpha_helix,
+            .complete = true,
+            .phi = -57.8,
+            .psi = -47.0,
+        },
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 2,
+            .compound_id = .{ 'G', 'L', 'Y', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .gly,
+            .secondary_structure = .loop,
+            .complete = true,
+        },
+    };
+
+    const result = DsspResult{
+        .residues = &residues,
+        .ss_bonds = &.{},
+        .statistics = .{ .total_residues = 2, .complete_residues = 2 },
+        .side_chain_storage = &.{},
+        .near_pairs = &.{},
+        .allocator = allocator,
+    };
+
+    // Test CSV
+    var csv_buf: std.ArrayListAligned(u8, null) = .empty;
+    defer csv_buf.deinit(allocator);
+    try writeCsv(csv_buf.writer(allocator), &result, ',');
+    const csv = csv_buf.items;
+
+    // Header check
+    try std.testing.expect(std.mem.startsWith(u8, csv, "chain_id,seq_id,compound_id,aa,ss,acc,phi,psi,omega,tco,kappa,alpha\n"));
+    // Data: helix residue has phi/psi, loop has null angles (empty fields)
+    try std.testing.expect(std.mem.indexOf(u8, csv, "A,1,ALA,A,H,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, csv, "-57.8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, csv, "A,2,GLY,G, ,") != null);
+
+    // Test TSV (same data, different delimiter)
+    var tsv_buf: std.ArrayListAligned(u8, null) = .empty;
+    defer tsv_buf.deinit(allocator);
+    try writeCsv(tsv_buf.writer(allocator), &result, '\t');
+    const tsv = tsv_buf.items;
+
+    try std.testing.expect(std.mem.startsWith(u8, tsv, "chain_id\tseq_id\t"));
+    try std.testing.expect(std.mem.indexOf(u8, tsv, "A\t1\tALA\tA\tH\t") != null);
 }
