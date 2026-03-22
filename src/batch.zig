@@ -6,6 +6,7 @@ const mmcif_parser = @import("mmcif_parser.zig");
 const pdb_parser = @import("pdb_parser.zig");
 const gzip = @import("gzip.zig");
 const log = @import("log.zig");
+const mmcif_writer = @import("mmcif_writer.zig");
 
 const Allocator = std.mem.Allocator;
 const DsspResult = dssp.DsspResult;
@@ -384,6 +385,7 @@ fn processOneFileImpl(
             .legacy => ".dssp",
             .csv => ".dssp.csv",
             .tsv => ".dssp.tsv",
+            .mmcif => ".dssp.cif",
         };
 
         // Strip .gz extension first if present
@@ -428,6 +430,7 @@ fn processOneFileImpl(
             .legacy => try json_writer.writeLegacy(&writer.interface, &dssp_result),
             .csv => try json_writer.writeCsv(&writer.interface, &dssp_result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &dssp_result, '\t'),
+            .mmcif => try mmcif_writer.writeMmcifAnnotation(&writer.interface, input_data, &dssp_result),
         }
         try writer.interface.flush();
     }

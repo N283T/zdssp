@@ -18,6 +18,7 @@ pub const batch = @import("batch.zig");
 pub const gzip = @import("gzip.zig");
 pub const log = @import("log.zig");
 pub const cli = @import("cli.zig");
+pub const mmcif_writer = @import("mmcif_writer.zig");
 
 // Re-export primary types at package level
 pub const Vec3 = types.Vec3;
@@ -51,4 +52,5 @@ test {
     _ = gzip;
     _ = log;
     _ = cli;
+    _ = mmcif_writer;
 }
