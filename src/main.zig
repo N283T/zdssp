@@ -9,6 +9,7 @@ const batch = zdssp.batch;
 const gzip = zdssp.gzip;
 const cli = zdssp.cli;
 const log = zdssp.log;
+const mmcif_writer = zdssp.mmcif_writer;
 
 /// Output write buffer size (256 KB — reduces write syscalls vs 8 KB default)
 const OUTPUT_BUF_SIZE = 256 * 1024;
@@ -209,6 +210,7 @@ pub fn main() !void {
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
             .csv => try json_writer.writeCsv(&writer.interface, &result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &result, '\t'),
+            .mmcif => try mmcif_writer.writeMmcifAnnotation(&writer.interface, input_data, &result),
         }
         try writer.interface.flush();
     } else {
@@ -220,6 +222,7 @@ pub fn main() !void {
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
             .csv => try json_writer.writeCsv(&writer.interface, &result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &result, '\t'),
+            .mmcif => try mmcif_writer.writeMmcifAnnotation(&writer.interface, input_data, &result),
         }
         try writer.interface.flush();
     }
