@@ -382,6 +382,8 @@ fn processOneFileImpl(
         const output_ext = switch (config.output_format) {
             .json => ".dssp.json",
             .legacy => ".dssp",
+            .csv => ".dssp.csv",
+            .tsv => ".dssp.tsv",
         };
 
         // Strip .gz extension first if present
@@ -423,6 +425,8 @@ fn processOneFileImpl(
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &dssp_result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &dssp_result),
+            .csv => try json_writer.writeCsv(&writer.interface, &dssp_result, ','),
+            .tsv => try json_writer.writeCsv(&writer.interface, &dssp_result, '\t'),
         }
         try writer.interface.flush();
     }
