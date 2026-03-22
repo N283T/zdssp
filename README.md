@@ -7,15 +7,17 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 - **Secondary structure assignment**: H (alpha helix), B (beta bridge), E (strand), G (3-10 helix), I (pi helix), P (PP-II helix), T (turn), S (bend)
 - **Surface accessibility calculation**: Fibonacci sphere method with 200 test points
 - **Multiple input formats**: mmCIF, PDB, JSON (supports gzip compression: `.pdb.gz`, `.cif.gz`)
-- **Output formats**: JSON, legacy DSSP format
+- **Multiple output formats**: JSON, JSON flat, legacy DSSP, CSV, TSV, mmCIF annotation
 - **Batch processing**: Process entire directories with file-level or residue-level parallelism
-- **Python bindings**: Use zdssp from Python with a simple API
 - **Multi-threaded**: Configurable thread count for accessibility calculation
 - **Performance**: 2-3x faster than C++ DSSP on DSSP-only calculation
 
-## Installation
+## Requirements
 
-Requires Zig 0.14.0 or later.
+- Zig 0.15.0 or later
+- zlib (`-lz`, available on all major platforms)
+
+## Installation
 
 ```bash
 git clone https://github.com/N283T/zdssp.git
@@ -26,28 +28,43 @@ zig build -Doptimize=ReleaseFast
 ## Usage
 
 ```bash
-# Basic usage (mmCIF input, JSON output)
-./zig-out/bin/zdssp structure.cif
+# Basic usage (mmCIF input, JSON output to stdout)
+zdssp structure.cif
 
-# PDB input with legacy output format
-./zig-out/bin/zdssp structure.pdb -f legacy
+# PDB input with legacy DSSP output
+zdssp structure.pdb -f legacy
 
-# Specify output file
-./zig-out/bin/zdssp structure.cif -o result.json
+# CSV output for data analysis
+zdssp structure.cif -f csv -o result.csv
+
+# Compact JSON (flat array, no nesting)
+zdssp structure.cif -f json-flat
+
+# Annotate mmCIF with DSSP results
+zdssp structure.cif -f mmcif -o annotated.cif
 
 # Control thread count (0 = auto, 1 = single-threaded)
-./zig-out/bin/zdssp structure.cif --n-threads=4
+zdssp structure.cif --n-threads=4
 
 # Show timing breakdown
-./zig-out/bin/zdssp structure.cif --timing
-
-# Skip accessibility calculation (faster)
-./zig-out/bin/zdssp structure.cif --no-accessibility
+zdssp structure.cif --timing
 
 # Gzip compressed files are automatically decompressed
-./zig-out/bin/zdssp structure.cif.gz
-./zig-out/bin/zdssp structure.pdb.gz
+zdssp structure.cif.gz
 ```
+
+### Output Formats
+
+| Format | Flag | Description |
+|--------|------|-------------|
+| `json` | `-f json` | Full JSON with statistics, hbonds, and per-residue details (default) |
+| `json-flat` | `-f json-flat` | Flat JSON array, one compact object per residue |
+| `legacy` | `-f legacy` | Classic fixed-width DSSP format (mkdssp compatible) |
+| `csv` | `-f csv` | Comma-separated values with header |
+| `tsv` | `-f tsv` | Tab-separated values with header |
+| `mmcif` | `-f mmcif` | Source mmCIF with `_atom_site.dssp_ss` + `_dssp_residue` category |
+
+See `examples/` for sample outputs in each format.
 
 ### Options
 
@@ -55,13 +72,14 @@ zig build -Doptimize=ReleaseFast
 |--------|-------------|
 | `-i, --input FILE` | Input structure file |
 | `-o, --output FILE` | Output file (default: stdout) |
-| `-f, --format FORMAT` | Output format: `json` or `legacy` (default: json) |
+| `-f, --format FORMAT` | Output format (default: json) |
 | `--input-format FMT` | Input format: `json`, `cif`, `mmcif`, or `pdb` (auto-detected) |
 | `--model N` | Model number to process (default: 1) |
 | `--no-accessibility` | Skip surface accessibility calculation |
 | `--pp-stretch N` | PP-II helix stretch length: 2 or 3 (default: 3) |
 | `--n-threads N` | Number of threads (default: auto-detect) |
 | `--timing` | Show timing breakdown |
+| `--timing-json FILE` | Write timing data to JSON file |
 | `-h, --help` | Show help |
 
 ### Batch Processing
@@ -70,98 +88,53 @@ Process all structure files in a directory:
 
 ```bash
 # Process all files in a directory
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/
+zdssp input_dir/ --output-dir output_dir/
 
-# Process only mmCIF files
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --input-format cif
+# CSV output for batch analysis
+zdssp input_dir/ --output-dir output_dir/ -f csv
 
 # Recursively process subdirectories
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --recursive
-
-# Use file-level parallelism (default, best for many small files)
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --parallelism file
+zdssp input_dir/ --output-dir output_dir/ --recursive
 
 # Use residue-level parallelism (best for few large files)
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --parallelism residue
+zdssp input_dir/ --output-dir output_dir/ --parallelism residue
 
 # Quiet mode (suppress progress output)
-./zig-out/bin/zdssp input_dir/ --output-dir output_dir/ --quiet
+zdssp input_dir/ --output-dir output_dir/ --quiet
 ```
-
-Batch-specific options:
 
 | Option | Description |
 |--------|-------------|
 | `--output-dir DIR` | Output directory (enables batch mode) |
-| `--parallelism MODE` | `file` (parallel files) or `residue` (parallel residues) |
+| `--parallelism MODE` | `file` (default, parallel files) or `residue` (parallel residues) |
 | `-r, --recursive` | Recursively scan subdirectories |
 | `-q, --quiet` | Suppress progress output |
 
-## Python Bindings
+## Project Structure
 
-Install the Python package:
-
-```bash
-cd python
-pip install -e .
 ```
-
-### Single File
-
-```python
-from zdssp import calculate_from_file, calculate
-
-# From file path
-result = calculate_from_file("structure.cif")
-print(result.get_sequence())           # One-letter sequence
-print(result.get_secondary_structure()) # H, E, T, S, G, I, B, or space
-
-# From string/bytes
-with open("structure.pdb") as f:
-    result = calculate(f.read(), format="pdb")
-
-# Access residue details
-for residue in result.residues:
-    print(f"{residue.chain_id}:{residue.seq_id} {residue.secondary_structure}")
+src/
+  main.zig             CLI entry point
+  cli.zig              Argument parsing and config
+  log.zig              Thread-safe logging
+  dssp.zig             DSSP algorithm orchestration
+  hbond.zig            H-bond energy calculation
+  helix.zig            Helix detection
+  beta_sheet.zig       Beta sheet detection
+  accessibility.zig    Surface accessibility (SIMD + multi-threaded)
+  geometry.zig         Dihedral angle calculations
+  cif/                 CIF tokenizer (modular)
+  mmcif_parser.zig     mmCIF parser (streaming)
+  pdb_parser.zig       PDB parser
+  json_parser.zig      JSON input parser
+  json_writer.zig      JSON/CSV/TSV/legacy output
+  mmcif_writer.zig     mmCIF annotation output
+  neighbor_list.zig    Spatial hash grid (flat storage)
+  simd.zig             SIMD utilities
+  thread_pool.zig      Generic thread pool
+  batch.zig            Batch processing
+  gzip.zig             Gzip decompression (C zlib) + mmap I/O
 ```
-
-### Batch Processing
-
-```python
-from zdssp import calculate_batch
-
-# Process directory
-result = calculate_batch("input_dir/", input_format="cif")
-
-print(f"Processed {result.successful}/{result.total_files} files")
-print(f"Throughput: {result.throughput:.1f} files/sec")
-
-# Access individual results
-for filename, dssp_result in result.results.items():
-    print(f"{filename}: {len(dssp_result.residues)} residues")
-```
-
-### Options
-
-All functions accept these optional parameters:
-
-| Parameter | Description |
-|-----------|-------------|
-| `model` | Model number to process (default: 1) |
-| `no_accessibility` | Skip accessibility calculation |
-| `pp_stretch` | PP-II helix stretch length (2 or 3) |
-| `n_threads` | Number of threads (0=auto, 1=single) |
-| `executable` | Path to zdssp binary |
-
-Additional parameters for `calculate_batch()`:
-
-| Parameter | Description |
-|-----------|-------------|
-| `input_format` | Filter by format: `'auto'`, `'pdb'`, `'cif'`, `'mmcif'` |
-| `output_dir` | Directory to save output files |
-| `parallelism` | Strategy: `'file'` or `'residue'` |
-| `recursive` | Recursively scan subdirectories |
-| `quiet` | Suppress progress output |
 
 ## Performance
 
@@ -179,28 +152,6 @@ See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for detailed performance analysis
 ## Compatibility with mkdssp
 
 zdssp produces results that are **99.99%+ identical** to the reference C++ implementation (mkdssp). In extensive testing across ~5 million residues, only 8 residues showed differences (0.00015%).
-
-### Known Differences
-
-| Category | Cause | Impact |
-|----------|-------|--------|
-| H-bond threshold | Floating-point precision at -0.5 kcal/mol boundary | H↔T, E↔B differences |
-| Bridge sorting | zdssp uses deterministic tiebreakers (see below) | E↔B in rare edge cases |
-
-### Deterministic Bridge Sorting (zdssp improvement)
-
-mkdssp's bridge comparison uses only `(chain, iBegin)` with **no tiebreaker** for equal keys, making results dependent on the sort algorithm's behavior with equal elements.
-
-zdssp adds deterministic tiebreakers for reproducible results:
-
-```
-Sort order: chain → iBegin → size (descending) → jBegin
-```
-
-**Design rationale:**
-- Larger bridges are processed first → more likely to form extended ladders
-- Results are always deterministic, regardless of sort algorithm implementation
-- mkdssp's results can vary between compilers/platforms; zdssp's are consistent
 
 See [docs/MKDSSP_COMPATIBILITY.md](docs/MKDSSP_COMPATIBILITY.md) for detailed technical analysis.
 
