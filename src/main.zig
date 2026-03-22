@@ -10,9 +10,6 @@ const gzip = zdssp.gzip;
 const cli = zdssp.cli;
 const log = zdssp.log;
 
-/// Maximum file size for reading (256 MB)
-const MAX_FILE_SIZE = 256 * 1024 * 1024;
-
 /// Output write buffer size (256 KB — reduces write syscalls vs 8 KB default)
 const OUTPUT_BUF_SIZE = 256 * 1024;
 
@@ -96,7 +93,7 @@ pub fn main() !void {
     var parse_time_ns: u64 = 0;
 
     // Read input file (handles gzip compression automatically)
-    const input_data = gzip.readFileMaybeCompressed(allocator, input_path, MAX_FILE_SIZE) catch |err| {
+    const input_data = gzip.readFileMaybeCompressed(allocator, input_path) catch |err| {
         log.err("Error reading input file: {}\n", .{err});
         cli.fatal("Could not read input file");
     };
