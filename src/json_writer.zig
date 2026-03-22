@@ -59,6 +59,7 @@ fn isNearThreshold(res: *const Residue) bool {
 
 pub const OutputFormat = enum {
     json,
+    json_flat,
     legacy,
     csv,
     tsv,
@@ -339,6 +340,46 @@ fn writeAngleLegacy(writer: anytype, value: ?f32, precision: usize) !void {
         } else {
             try writer.writeAll(" 360.0");
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JSON flat output (simplified residue list)
+// ---------------------------------------------------------------------------
+
+/// Write DSSP result as a flat JSON array — one object per residue, no nesting.
+/// Omits hbonds, sheet/strand details, and statistics for compact output.
+pub fn writeJsonFlat(writer: anytype, result: *const DsspResult) !void {
+    try writer.writeAll("[\n");
+
+    for (result.residues, 0..) |res, i| {
+        if (i > 0) try writer.writeAll(",\n");
+
+        try writer.print("  {{\"chain\":\"{s}\",\"seq\":{d},\"aa\":\"{c}\",\"ss\":\"{c}\",\"acc\":{d:.1}", .{
+            res.getChainId(),
+            res.seq_id,
+            res.residue_type.toChar(),
+            res.secondary_structure.toChar(),
+            res.accessibility,
+        });
+
+        // Angles (omit null values)
+        try writeOptAngle(writer, "phi", res.phi);
+        try writeOptAngle(writer, "psi", res.psi);
+        try writeOptAngle(writer, "omega", res.omega);
+        try writeOptAngle(writer, "tco", res.tco);
+        try writeOptAngle(writer, "kappa", res.kappa);
+        try writeOptAngle(writer, "alpha", res.alpha);
+
+        try writer.writeAll("}");
+    }
+
+    try writer.writeAll("\n]\n");
+}
+
+fn writeOptAngle(writer: anytype, name: []const u8, value: ?f32) !void {
+    if (value) |v| {
+        try writer.print(",\"{s}\":{d:.1}", .{ name, v });
     }
 }
 
@@ -712,4 +753,59 @@ test "writeCsv - header and data" {
 
     try std.testing.expect(std.mem.startsWith(u8, tsv, "chain_id\tseq_id\t"));
     try std.testing.expect(std.mem.indexOf(u8, tsv, "A\t1\tALA\tA\tH\t") != null);
+}
+
+test "writeJsonFlat - compact output" {
+    const allocator = std.testing.allocator;
+
+    var residues = [_]Residue{
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 1,
+            .compound_id = .{ 'A', 'L', 'A', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .ala,
+            .secondary_structure = .alpha_helix,
+            .complete = true,
+            .phi = -57.8,
+            .psi = -47.0,
+        },
+        .{
+            .chain_id = .{ 'A', ' ', ' ', ' ' },
+            .chain_id_len = 1,
+            .seq_id = 2,
+            .compound_id = .{ 'G', 'L', 'Y', ' ' },
+            .compound_id_len = 3,
+            .residue_type = .gly,
+            .secondary_structure = .loop,
+            .complete = true,
+            // all angles null
+        },
+    };
+
+    const result = DsspResult{
+        .residues = &residues,
+        .ss_bonds = &.{},
+        .statistics = .{ .total_residues = 2, .complete_residues = 2 },
+        .side_chain_storage = &.{},
+        .near_pairs = &.{},
+        .allocator = allocator,
+    };
+
+    var buf: std.ArrayListAligned(u8, null) = .empty;
+    defer buf.deinit(allocator);
+    try writeJsonFlat(buf.writer(allocator), &result);
+    const output = buf.items;
+
+    // Valid JSON array structure
+    try std.testing.expect(std.mem.startsWith(u8, output, "[\n"));
+    try std.testing.expect(std.mem.endsWith(u8, output, "]\n"));
+    // First residue has angles
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"ss\":\"H\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"phi\":-57.8") != null);
+    // Second residue has no angles (omitted, not null)
+    try std.testing.expect(std.mem.indexOf(u8, output, "\"ss\":\" \"") != null);
+    // Comma between objects
+    try std.testing.expect(std.mem.indexOf(u8, output, "},\n") != null);
 }
