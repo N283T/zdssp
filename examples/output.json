@@ -1,0 +1,980 @@
+{
+  "statistics": {
+    "total_residues": 51,
+    "complete_residues": 51,
+    "chain_breaks": 0,
+    "hbond_count": 38,
+    "ss_bond_count": 0
+  },
+  "residues": [
+    {
+      "chain_id": "A",
+      "seq_id": 1,
+      "compound_id": "MET",
+      "residue_type": "M",
+      "secondary_structure": " ",
+      "accessibility": 236.3,
+      "angles": {
+        "phi": null,        "psi": 106.5,        "omega": -171.4,        "kappa": null,        "alpha": null,        "tco": null
+      },
+      "hbonds": {
+        "donor_0": {"residue": 2, "energy": -0.359},        "donor_1": {"residue": null, "energy": 0.000},        "acceptor_0": {"residue": 1, "energy": -0.482},        "acceptor_1": {"residue": 2, "energy": -0.196}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0180,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 2,
+      "compound_id": "PHE",
+      "residue_type": "F",
+      "secondary_structure": " ",
+      "accessibility": 201.5,
+      "angles": {
+        "phi": -66.4,        "psi": 119.3,        "omega": 171.1,        "kappa": null,        "alpha": -141.8,        "tco": -0.5
+      },
+      "hbonds": {
+        "donor_0": {"residue": 3, "energy": -0.998},        "donor_1": {"residue": 0, "energy": -0.482},        "acceptor_0": {"residue": 2, "energy": -0.081},        "acceptor_1": {"residue": 3, "energy": -0.048}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0180,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 3,
+      "compound_id": "ARG",
+      "residue_type": "R",
+      "secondary_structure": " ",
+      "accessibility": 195.4,
+      "angles": {
+        "phi": -75.9,        "psi": 100.5,        "omega": 166.9,        "kappa": 14.9,        "alpha": -172.2,        "tco": -0.7
+      },
+      "hbonds": {
+        "donor_0": {"residue": 4, "energy": -1.115},        "donor_1": {"residue": 5, "energy": -0.204},        "acceptor_0": {"residue": 0, "energy": -0.359},        "acceptor_1": {"residue": 3, "energy": -0.084}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.1410,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 4,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": " ",
+      "accessibility": 119.1,
+      "angles": {
+        "phi": -89.1,        "psi": 66.1,        "omega": 171.8,        "kappa": 34.8,        "alpha": 140.0,        "tco": -0.6
+      },
+      "hbonds": {
+        "donor_0": {"residue": 6, "energy": -0.451},        "donor_1": {"residue": 2, "energy": -0.084},        "acceptor_0": {"residue": 1, "energy": -0.998},        "acceptor_1": {"residue": 4, "energy": -0.178}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0490,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 5,
+      "compound_id": "GLU",
+      "residue_type": "E",
+      "secondary_structure": " ",
+      "accessibility": 137.6,
+      "angles": {
+        "phi": -80.9,        "psi": -1.6,        "omega": -175.5,        "kappa": 64.1,        "alpha": 63.2,        "tco": 0.5
+      },
+      "hbonds": {
+        "donor_0": {"residue": 7, "energy": -0.265},        "donor_1": {"residue": 3, "energy": -0.178},        "acceptor_0": {"residue": 2, "energy": -1.115},        "acceptor_1": {"residue": 5, "energy": -0.171}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2350,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 6,
+      "compound_id": "GLY",
+      "residue_type": "G",
+      "secondary_structure": "S",
+      "accessibility": 68.9,
+      "angles": {
+        "phi": -106.1,        "psi": -3.5,        "omega": 179.2,        "kappa": 78.9,        "alpha": 78.4,        "tco": 0.4
+      },
+      "hbonds": {
+        "donor_0": {"residue": 4, "energy": -0.171},        "donor_1": {"residue": 3, "energy": -0.071},        "acceptor_0": {"residue": 2, "energy": -0.204},        "acceptor_1": {"residue": 6, "energy": -0.152}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2960,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 7,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": " ",
+      "accessibility": 135.5,
+      "angles": {
+        "phi": -99.8,        "psi": 16.8,        "omega": 155.2,        "kappa": 53.9,        "alpha": 115.2,        "tco": 0.2
+      },
+      "hbonds": {
+        "donor_0": {"residue": 5, "energy": -0.152},        "donor_1": {"residue": 4, "energy": -0.087},        "acceptor_0": {"residue": 3, "energy": -0.451},        "acceptor_1": {"residue": 8, "energy": -0.087}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0490,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 8,
+      "compound_id": "ALA",
+      "residue_type": "A",
+      "secondary_structure": "S",
+      "accessibility": 78.9,
+      "angles": {
+        "phi": -65.7,        "psi": 111.1,        "omega": 169.3,        "kappa": 76.8,        "alpha": -126.5,        "tco": -0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 9, "energy": -0.167},        "donor_1": {"residue": 4, "energy": -0.023},        "acceptor_0": {"residue": 4, "energy": -0.265},        "acceptor_1": {"residue": 9, "energy": -0.027}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2350,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 9,
+      "compound_id": "PRO",
+      "residue_type": "P",
+      "secondary_structure": " ",
+      "accessibility": 104.2,
+      "angles": {
+        "phi": -53.5,        "psi": 127.1,        "omega": 160.8,        "kappa": 14.9,        "alpha": -122.0,        "tco": -0.5
+      },
+      "hbonds": {
+        "donor_0": {"residue": 10, "energy": -2.537},        "donor_1": {"residue": 6, "energy": -0.087},        "acceptor_0": {"residue": null, "energy": 0.000},        "acceptor_1": {"residue": null, "energy": 0.000}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.4130,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 10,
+      "compound_id": "LYS",
+      "residue_type": "K",
+      "secondary_structure": " ",
+      "accessibility": 211.9,
+      "angles": {
+        "phi": -64.1,        "psi": 74.0,        "omega": 170.7,        "kappa": 36.8,        "alpha": -161.2,        "tco": -0.6
+      },
+      "hbonds": {
+        "donor_0": {"residue": 11, "energy": -0.313},        "donor_1": {"residue": 7, "energy": -0.027},        "acceptor_0": {"residue": 7, "energy": -0.167},        "acceptor_1": {"residue": 12, "energy": -0.008}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.1870,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 11,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": " ",
+      "accessibility": 55.6,
+      "angles": {
+        "phi": -59.5,        "psi": 123.3,        "omega": -175.1,        "kappa": 32.2,        "alpha": -100.9,        "tco": -0.6
+      },
+      "hbonds": {
+        "donor_0": {"residue": 15, "energy": -0.037},        "donor_1": {"residue": 7, "energy": -0.018},        "acceptor_0": {"residue": 8, "energy": -2.537},        "acceptor_1": {"residue": 11, "energy": -0.106}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.3940,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 12,
+      "compound_id": "ASP",
+      "residue_type": "D",
+      "secondary_structure": " ",
+      "accessibility": 81.8,
+      "angles": {
+        "phi": -53.7,        "psi": 132.6,        "omega": 174.1,        "kappa": 21.8,        "alpha": -126.0,        "tco": -0.3
+      },
+      "hbonds": {
+        "donor_0": {"residue": 15, "energy": -2.796},        "donor_1": {"residue": 14, "energy": -0.290},        "acceptor_0": {"residue": 9, "energy": -0.313},        "acceptor_1": {"residue": 12, "energy": -0.152}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.1870,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 13,
+      "compound_id": "PRO",
+      "residue_type": "P",
+      "secondary_structure": "H",
+      "accessibility": 89.2,
+      "angles": {
+        "phi": -48.7,        "psi": -30.9,        "omega": 173.6,        "kappa": 115.0,        "alpha": 54.3,        "tco": 0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 16, "energy": -2.174},        "donor_1": {"residue": 11, "energy": -0.152},        "acceptor_0": {"residue": null, "energy": 0.000},        "acceptor_1": {"residue": null, "energy": 0.000}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.3480,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 14,
+      "compound_id": "GLU",
+      "residue_type": "E",
+      "secondary_structure": "H",
+      "accessibility": 149.9,
+      "angles": {
+        "phi": -68.8,        "psi": -42.6,        "omega": 175.2,        "kappa": 107.8,        "alpha": 47.1,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 17, "energy": -2.377},        "donor_1": {"residue": 18, "energy": -0.125},        "acceptor_0": {"residue": 15, "energy": -0.206},        "acceptor_1": {"residue": 16, "energy": -0.152}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2940,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 15,
+      "compound_id": "GLU",
+      "residue_type": "E",
+      "secondary_structure": "H",
+      "accessibility": 111.2,
+      "angles": {
+        "phi": -65.7,        "psi": -40.9,        "omega": 171.7,        "kappa": 112.0,        "alpha": 51.5,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 18, "energy": -2.911},        "donor_1": {"residue": 19, "energy": -0.199},        "acceptor_0": {"residue": 11, "energy": -0.290},        "acceptor_1": {"residue": 16, "energy": -0.212}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2100,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 16,
+      "compound_id": "MET",
+      "residue_type": "M",
+      "secondary_structure": "H",
+      "accessibility": 91.2,
+      "angles": {
+        "phi": -57.3,        "psi": -50.2,        "omega": 178.3,        "kappa": 111.1,        "alpha": 47.4,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 19, "energy": -2.924},        "donor_1": {"residue": 20, "energy": -0.218},        "acceptor_0": {"residue": 11, "energy": -2.796},        "acceptor_1": {"residue": 17, "energy": -0.207}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2820,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 17,
+      "compound_id": "LYS",
+      "residue_type": "K",
+      "secondary_structure": "H",
+      "accessibility": 149.1,
+      "angles": {
+        "phi": -60.1,        "psi": -41.8,        "omega": 177.3,        "kappa": 113.2,        "alpha": 48.9,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 20, "energy": -2.092},        "donor_1": {"residue": 14, "energy": -0.212},        "acceptor_0": {"residue": 12, "energy": -2.174},        "acceptor_1": {"residue": 11, "energy": -0.211}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2880,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 18,
+      "compound_id": "ARG",
+      "residue_type": "R",
+      "secondary_structure": "H",
+      "accessibility": 172.5,
+      "angles": {
+        "phi": -62.6,        "psi": -49.6,        "omega": 177.9,        "kappa": 113.0,        "alpha": 46.6,        "tco": 1.0
+      },
+      "hbonds": {
+        "donor_0": {"residue": 21, "energy": -2.400},        "donor_1": {"residue": 15, "energy": -0.207},        "acceptor_0": {"residue": 13, "energy": -2.377},        "acceptor_1": {"residue": 19, "energy": -0.201}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2930,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 19,
+      "compound_id": "LYS",
+      "residue_type": "K",
+      "secondary_structure": "H",
+      "accessibility": 116.8,
+      "angles": {
+        "phi": -59.9,        "psi": -46.3,        "omega": 175.7,        "kappa": 112.1,        "alpha": 50.4,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 22, "energy": -2.996},        "donor_1": {"residue": 23, "energy": -0.205},        "acceptor_0": {"residue": 14, "energy": -2.911},        "acceptor_1": {"residue": 19, "energy": -0.225}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2750,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 20,
+      "compound_id": "MET",
+      "residue_type": "M",
+      "secondary_structure": "H",
+      "accessibility": 128.1,
+      "angles": {
+        "phi": -59.1,        "psi": -40.8,        "omega": 176.3,        "kappa": 111.3,        "alpha": 49.4,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 23, "energy": -2.487},        "donor_1": {"residue": 18, "energy": -0.225},        "acceptor_0": {"residue": 15, "energy": -2.924},        "acceptor_1": {"residue": 20, "energy": -0.224}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2750,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 21,
+      "compound_id": "ARG",
+      "residue_type": "R",
+      "secondary_structure": "H",
+      "accessibility": 179.5,
+      "angles": {
+        "phi": -64.4,        "psi": -42.7,        "omega": 175.7,        "kappa": 112.4,        "alpha": 47.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 24, "energy": -2.416},        "donor_1": {"residue": 19, "energy": -0.224},        "acceptor_0": {"residue": 16, "energy": -2.092},        "acceptor_1": {"residue": 15, "energy": -0.218}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2760,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 22,
+      "compound_id": "GLU",
+      "residue_type": "E",
+      "secondary_structure": "H",
+      "accessibility": 99.6,
+      "angles": {
+        "phi": -63.4,        "psi": -43.0,        "omega": 176.5,        "kappa": 112.6,        "alpha": 49.7,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 25, "energy": -2.803},        "donor_1": {"residue": 19, "energy": -0.217},        "acceptor_0": {"residue": 17, "energy": -2.400},        "acceptor_1": {"residue": 23, "energy": -0.203}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2830,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 23,
+      "compound_id": "ASP",
+      "residue_type": "D",
+      "secondary_structure": "H",
+      "accessibility": 90.4,
+      "angles": {
+        "phi": -63.0,        "psi": -43.0,        "omega": 175.7,        "kappa": 112.2,        "alpha": 47.8,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 26, "energy": -2.795},        "donor_1": {"residue": 20, "energy": -0.205},        "acceptor_0": {"residue": 18, "energy": -2.996},        "acceptor_1": {"residue": 24, "energy": -0.212}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2880,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 24,
+      "compound_id": "VAL",
+      "residue_type": "V",
+      "secondary_structure": "H",
+      "accessibility": 85.5,
+      "angles": {
+        "phi": -63.8,        "psi": -46.5,        "omega": 177.9,        "kappa": 113.7,        "alpha": 46.8,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 27, "energy": -2.793},        "donor_1": {"residue": 21, "energy": -0.203},        "acceptor_0": {"residue": 19, "energy": -2.487},        "acceptor_1": {"residue": 25, "energy": -0.211}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2890,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 25,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": "H",
+      "accessibility": 87.3,
+      "angles": {
+        "phi": -62.3,        "psi": -42.7,        "omega": 176.6,        "kappa": 114.1,        "alpha": 48.5,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 28, "energy": -2.670},        "donor_1": {"residue": 22, "energy": -0.212},        "acceptor_0": {"residue": 20, "energy": -2.416},        "acceptor_1": {"residue": 26, "energy": -0.208}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2880,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 26,
+      "compound_id": "SER",
+      "residue_type": "S",
+      "secondary_structure": "H",
+      "accessibility": 59.2,
+      "angles": {
+        "phi": -62.0,        "psi": -44.7,        "omega": 176.3,        "kappa": 112.3,        "alpha": 48.8,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 29, "energy": -2.764},        "donor_1": {"residue": 23, "energy": -0.211},        "acceptor_0": {"residue": 21, "energy": -2.803},        "acceptor_1": {"residue": 27, "energy": -0.206}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2890,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 27,
+      "compound_id": "SER",
+      "residue_type": "S",
+      "secondary_structure": "H",
+      "accessibility": 75.5,
+      "angles": {
+        "phi": -61.3,        "psi": -47.1,        "omega": 176.1,        "kappa": 113.0,        "alpha": 46.7,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 30, "energy": -2.815},        "donor_1": {"residue": 24, "energy": -0.208},        "acceptor_0": {"residue": 22, "energy": -2.795},        "acceptor_1": {"residue": 28, "energy": -0.213}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2870,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 28,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": "H",
+      "accessibility": 93.5,
+      "angles": {
+        "phi": -61.5,        "psi": -45.2,        "omega": 177.6,        "kappa": 113.0,        "alpha": 50.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 31, "energy": -2.702},        "donor_1": {"residue": 25, "energy": -0.206},        "acceptor_0": {"residue": 23, "energy": -2.793},        "acceptor_1": {"residue": 29, "energy": -0.209}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2910,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 29,
+      "compound_id": "ARG",
+      "residue_type": "R",
+      "secondary_structure": "H",
+      "accessibility": 173.7,
+      "angles": {
+        "phi": -58.9,        "psi": -48.1,        "omega": 177.9,        "kappa": 112.4,        "alpha": 46.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 32, "energy": -2.124},        "donor_1": {"residue": 26, "energy": -0.213},        "acceptor_0": {"residue": 24, "energy": -2.670},        "acceptor_1": {"residue": 30, "energy": -0.210}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2870,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 30,
+      "compound_id": "ASN",
+      "residue_type": "N",
+      "secondary_structure": "H",
+      "accessibility": 78.3,
+      "angles": {
+        "phi": -61.1,        "psi": -45.3,        "omega": 176.2,        "kappa": 112.2,        "alpha": 51.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 33, "energy": -2.561},        "donor_1": {"residue": 27, "energy": -0.209},        "acceptor_0": {"residue": 25, "energy": -2.764},        "acceptor_1": {"residue": 31, "energy": -0.207}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2910,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 31,
+      "compound_id": "PHE",
+      "residue_type": "F",
+      "secondary_structure": "H",
+      "accessibility": 134.4,
+      "angles": {
+        "phi": -57.3,        "psi": -46.6,        "omega": 177.5,        "kappa": 109.8,        "alpha": 49.1,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 34, "energy": -2.587},        "donor_1": {"residue": 28, "energy": -0.210},        "acceptor_0": {"residue": 26, "energy": -2.815},        "acceptor_1": {"residue": 31, "energy": -0.219}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2810,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 32,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": "H",
+      "accessibility": 104.7,
+      "angles": {
+        "phi": -62.9,        "psi": -38.3,        "omega": 174.2,        "kappa": 110.2,        "alpha": 51.5,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 35, "energy": -2.675},        "donor_1": {"residue": 30, "energy": -0.219},        "acceptor_0": {"residue": 27, "energy": -2.702},        "acceptor_1": {"residue": 33, "energy": -0.214}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2810,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 33,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": "H",
+      "accessibility": 79.3,
+      "angles": {
+        "phi": -62.5,        "psi": -46.4,        "omega": 176.5,        "kappa": 110.7,        "alpha": 48.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 36, "energy": -2.848},        "donor_1": {"residue": 30, "energy": -0.214},        "acceptor_0": {"residue": 28, "energy": -2.124},        "acceptor_1": {"residue": 34, "energy": -0.208}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2860,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 34,
+      "compound_id": "TYR",
+      "residue_type": "Y",
+      "secondary_structure": "H",
+      "accessibility": 167.7,
+      "angles": {
+        "phi": -60.1,        "psi": -43.9,        "omega": 176.7,        "kappa": 113.6,        "alpha": 46.8,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 37, "energy": -2.820},        "donor_1": {"residue": 31, "energy": -0.214},        "acceptor_0": {"residue": 29, "energy": -2.561},        "acceptor_1": {"residue": 35, "energy": -0.206}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2860,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 35,
+      "compound_id": "VAL",
+      "residue_type": "V",
+      "secondary_structure": "H",
+      "accessibility": 54.2,
+      "angles": {
+        "phi": -64.2,        "psi": -43.4,        "omega": 177.7,        "kappa": 112.8,        "alpha": 49.6,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 38, "energy": -2.103},        "donor_1": {"residue": 32, "energy": -0.208},        "acceptor_0": {"residue": 30, "energy": -2.587},        "acceptor_1": {"residue": 36, "energy": -0.206}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2920,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 36,
+      "compound_id": "ALA",
+      "residue_type": "A",
+      "secondary_structure": "H",
+      "accessibility": 52.9,
+      "angles": {
+        "phi": -61.9,        "psi": -46.3,        "omega": 174.4,        "kappa": 113.2,        "alpha": 46.3,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 39, "energy": -2.270},        "donor_1": {"residue": 33, "energy": -0.206},        "acceptor_0": {"residue": 31, "energy": -2.675},        "acceptor_1": {"residue": 37, "energy": -0.209}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2910,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 37,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": "H",
+      "accessibility": 100.4,
+      "angles": {
+        "phi": -58.8,        "psi": -50.0,        "omega": 178.7,        "kappa": 111.6,        "alpha": 51.6,        "tco": 1.0
+      },
+      "hbonds": {
+        "donor_0": {"residue": 40, "energy": -2.997},        "donor_1": {"residue": 34, "energy": -0.206},        "acceptor_0": {"residue": 32, "energy": -2.848},        "acceptor_1": {"residue": 37, "energy": -0.217}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2830,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 38,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": "H",
+      "accessibility": 131.1,
+      "angles": {
+        "phi": -57.0,        "psi": -36.8,        "omega": 176.7,        "kappa": 113.4,        "alpha": 45.6,        "tco": 0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 36, "energy": -0.217},        "donor_1": {"residue": 35, "energy": -0.209},        "acceptor_0": {"residue": 33, "energy": -2.820},        "acceptor_1": {"residue": 38, "energy": -0.241}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2590,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 39,
+      "compound_id": "ARG",
+      "residue_type": "R",
+      "secondary_structure": "H",
+      "accessibility": 182.5,
+      "angles": {
+        "phi": -72.9,        "psi": -38.2,        "omega": -176.8,        "kappa": 116.5,        "alpha": 43.9,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 42, "energy": -0.463},        "donor_1": {"residue": 37, "energy": -0.241},        "acceptor_0": {"residue": 34, "energy": -2.103},        "acceptor_1": {"residue": 33, "energy": -0.158}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0370,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 40,
+      "compound_id": "VAL",
+      "residue_type": "V",
+      "secondary_structure": "H",
+      "accessibility": 73.8,
+      "angles": {
+        "phi": -78.8,        "psi": -35.7,        "omega": 179.7,        "kappa": 98.2,        "alpha": 74.0,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 43, "energy": -2.129},        "donor_1": {"residue": 42, "energy": -0.831},        "acceptor_0": {"residue": 35, "energy": -2.270},        "acceptor_1": {"residue": 36, "energy": -0.162}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.3310,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 41,
+      "compound_id": "THR",
+      "residue_type": "T",
+      "secondary_structure": "H",
+      "accessibility": 65.8,
+      "angles": {
+        "phi": -46.7,        "psi": -53.2,        "omega": -179.9,        "kappa": 95.2,        "alpha": 48.6,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 44, "energy": -2.806},        "donor_1": {"residue": 45, "energy": -0.171},        "acceptor_0": {"residue": 36, "energy": -2.997},        "acceptor_1": {"residue": 41, "energy": -0.250}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2500,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 42,
+      "compound_id": "PRO",
+      "residue_type": "P",
+      "secondary_structure": "H",
+      "accessibility": 57.7,
+      "angles": {
+        "phi": -64.3,        "psi": -29.1,        "omega": 174.5,        "kappa": 111.3,        "alpha": 51.3,        "tco": 0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 45, "energy": -2.494},        "donor_1": {"residue": 40, "energy": -0.250},        "acceptor_0": {"residue": null, "energy": 0.000},        "acceptor_1": {"residue": null, "energy": 0.000}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2500,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 43,
+      "compound_id": "PHE",
+      "residue_type": "F",
+      "secondary_structure": "H",
+      "accessibility": 148.9,
+      "angles": {
+        "phi": -70.7,        "psi": -40.5,        "omega": 174.5,        "kappa": 111.9,        "alpha": 46.4,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 46, "energy": -1.696},        "donor_1": {"residue": 40, "energy": -0.213},        "acceptor_0": {"residue": 39, "energy": -0.831},        "acceptor_1": {"residue": 38, "energy": -0.463}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.0370,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 44,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": "H",
+      "accessibility": 92.8,
+      "angles": {
+        "phi": -63.0,        "psi": -47.1,        "omega": 178.4,        "kappa": 114.0,        "alpha": 48.9,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 47, "energy": -2.311},        "donor_1": {"residue": 48, "energy": -0.157},        "acceptor_0": {"residue": 39, "energy": -2.129},        "acceptor_1": {"residue": 45, "energy": -0.194}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.3060,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 45,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": "H",
+      "accessibility": 94.7,
+      "angles": {
+        "phi": -59.4,        "psi": -49.1,        "omega": 175.9,        "kappa": 111.3,        "alpha": 48.7,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 48, "energy": -2.820},        "donor_1": {"residue": 49, "energy": -0.243},        "acceptor_0": {"residue": 40, "energy": -2.806},        "acceptor_1": {"residue": 45, "energy": -0.232}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2570,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 46,
+      "compound_id": "LYS",
+      "residue_type": "K",
+      "secondary_structure": "H",
+      "accessibility": 149.5,
+      "angles": {
+        "phi": -58.6,        "psi": -36.6,        "omega": 177.5,        "kappa": 112.2,        "alpha": 49.8,        "tco": 0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 49, "energy": -0.708},        "donor_1": {"residue": 44, "energy": -0.232},        "acceptor_0": {"residue": 41, "energy": -2.494},        "acceptor_1": {"residue": 46, "energy": -0.234}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2080,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 47,
+      "compound_id": "LYS",
+      "residue_type": "K",
+      "secondary_structure": "H",
+      "accessibility": 152.9,
+      "angles": {
+        "phi": -70.4,        "psi": -39.2,        "omega": 175.4,        "kappa": 111.9,        "alpha": 47.4,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 45, "energy": -0.234},        "donor_1": {"residue": 44, "energy": -0.219},        "acceptor_0": {"residue": 42, "energy": -1.696},        "acceptor_1": {"residue": 48, "energy": -0.181}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2660,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 48,
+      "compound_id": "LEU",
+      "residue_type": "L",
+      "secondary_structure": "H",
+      "accessibility": 103.5,
+      "angles": {
+        "phi": -67.3,        "psi": -42.0,        "omega": 175.8,        "kappa": 110.1,        "alpha": 51.9,        "tco": 0.9
+      },
+      "hbonds": {
+        "donor_0": {"residue": 50, "energy": -1.470},        "donor_1": {"residue": 45, "energy": -0.213},        "acceptor_0": {"residue": 43, "energy": -2.311},        "acceptor_1": {"residue": 48, "energy": -0.208}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2870,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 49,
+      "compound_id": "ASP",
+      "residue_type": "D",
+      "secondary_structure": "H",
+      "accessibility": 140.3,
+      "angles": {
+        "phi": -65.0,        "psi": -22.5,        "omega": 178.8,        "kappa": 107.8,        "alpha": 54.7,        "tco": 0.7
+      },
+      "hbonds": {
+        "donor_0": {"residue": 47, "energy": -0.208},        "donor_1": {"residue": 46, "energy": -0.181},        "acceptor_0": {"residue": 44, "energy": -2.820},        "acceptor_1": {"residue": 49, "energy": -0.257}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2430,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 50,
+      "compound_id": "SER",
+      "residue_type": "S",
+      "secondary_structure": "T",
+      "accessibility": 104.9,
+      "angles": {
+        "phi": -90.5,        "psi": -3.3,        "omega": 176.5,        "kappa": null,        "alpha": null,        "tco": 0.4
+      },
+      "hbonds": {
+        "donor_0": {"residue": 48, "energy": -0.257},        "donor_1": {"residue": 47, "energy": -0.188},        "acceptor_0": {"residue": 45, "energy": -0.708},        "acceptor_1": {"residue": 44, "energy": -0.243}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.2080,
+      "complete": true
+    },
+    {
+      "chain_id": "A",
+      "seq_id": 51,
+      "compound_id": "ILE",
+      "residue_type": "I",
+      "secondary_structure": " ",
+      "accessibility": 178.8,
+      "angles": {
+        "phi": -97.9,        "psi": null,        "omega": null,        "kappa": null,        "alpha": null,        "tco": 0.8
+      },
+      "hbonds": {
+        "donor_0": {"residue": 48, "energy": -0.188},        "donor_1": {"residue": 47, "energy": -0.126},        "acceptor_0": {"residue": 47, "energy": -1.470},        "acceptor_1": {"residue": 46, "energy": -0.100}
+      },
+      "sheet": 0,
+      "strand": 0,
+      "near_threshold": false,
+      "threshold_margin": 0.3120,
+      "complete": true
+    }
+  ]
+}
