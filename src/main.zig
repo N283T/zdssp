@@ -96,7 +96,7 @@ pub fn main() !void {
     var parse_time_ns: u64 = 0;
 
     // Read input file (handles gzip compression automatically)
-    const input_data = gzip.readFileMaybeCompressed(allocator, input_path, MAX_FILE_SIZE) catch |err| {
+    const input_data = gzip.readFileMaybeCompressed(allocator, input_path) catch |err| {
         log.err("Error reading input file: {}\n", .{err});
         cli.fatal("Could not read input file");
     };

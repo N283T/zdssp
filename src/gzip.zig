@@ -94,10 +94,9 @@ pub const MappedFile = struct {
 };
 
 /// Read a file, using mmap for non-compressed and C zlib for gzip.
+/// Detects gzip by extension first, then by magic bytes as fallback.
 /// Returns MappedFile; caller must call deinit().
-pub fn readFileMapped(allocator: Allocator, path: []const u8, max_size: usize) !MappedFile {
-    _ = max_size; // zlib handles size limits internally
-
+pub fn readFileMapped(allocator: Allocator, path: []const u8) !MappedFile {
     // Check if gzip by extension (avoids opening file twice)
     if (hasGzipExtension(path)) {
         const decompressed = try readGzip(allocator, path);
@@ -109,11 +108,27 @@ pub fn readFileMapped(allocator: Allocator, path: []const u8, max_size: usize) !
         };
     }
 
-    // Non-compressed: use mmap on POSIX, readAlloc on Windows
+    // Non-compressed path: open file and check magic bytes as fallback
     const file = try std.fs.cwd().openFile(path, .{});
     defer file.close();
 
+    // Check magic bytes for extensionless gzip files
+    var magic: [2]u8 = undefined;
+    const bytes_read = file.read(&magic) catch 0;
+    if (bytes_read >= 2 and isGzipCompressed(&magic)) {
+        // gzopen needs a file path; defer will close this fd, gzopen opens its own
+        const decompressed = try readGzip(allocator, path);
+        return MappedFile{
+            .data = decompressed,
+            .heap_allocator = allocator,
+            .mmap_ptr = null,
+            .mmap_len = 0,
+        };
+    }
+
+    // Non-compressed: use mmap on POSIX, readAlloc on Windows
     if (comptime is_windows) {
+        try file.seekTo(0);
         const data = try file.readToEndAlloc(allocator, MAX_DECOMPRESSED_SIZE);
         return MappedFile{
             .data = data,
@@ -151,10 +166,9 @@ pub fn readFileMapped(allocator: Allocator, path: []const u8, max_size: usize) !
 }
 
 /// Read a file and decompress if it's gzip compressed.
+/// Detects gzip by extension first, then by magic bytes as fallback.
 /// Returns heap-allocated data. Caller owns the returned memory.
-pub fn readFileMaybeCompressed(allocator: Allocator, path: []const u8, max_size: usize) ![]u8 {
-    _ = max_size;
-
+pub fn readFileMaybeCompressed(allocator: Allocator, path: []const u8) ![]u8 {
     // Check extension first for gzip
     if (hasGzipExtension(path)) {
         return readGzip(allocator, path);
@@ -165,9 +179,8 @@ pub fn readFileMaybeCompressed(allocator: Allocator, path: []const u8, max_size:
     errdefer allocator.free(raw_data);
 
     if (isGzipCompressed(raw_data)) {
-        // Has gzip magic but no .gz extension — use C zlib via temp file or re-read
-        // For simplicity, decompress from the already-read data
-        // Note: C zlib gzopen needs a file path, so we re-open the file
+        // Has gzip magic but no .gz extension — re-read via C zlib
+        // (gzopen requires a file path, cannot decompress from memory buffer)
         allocator.free(raw_data);
         return readGzip(allocator, path);
     }
