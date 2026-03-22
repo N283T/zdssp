@@ -10,9 +10,6 @@ const gzip = zdssp.gzip;
 const cli = zdssp.cli;
 const log = zdssp.log;
 
-/// Maximum file size for reading (256 MB)
-const MAX_FILE_SIZE = 256 * 1024 * 1024;
-
 /// Output write buffer size (256 KB — reduces write syscalls vs 8 KB default)
 const OUTPUT_BUF_SIZE = 256 * 1024;
 
