@@ -205,6 +205,7 @@ pub fn main() !void {
         var writer = file.writer(&write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
+            .json_flat => try json_writer.writeJsonFlat(&writer.interface, &result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
             .csv => try json_writer.writeCsv(&writer.interface, &result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &result, '\t'),
@@ -215,6 +216,7 @@ pub fn main() !void {
         var writer = stdout.writer(&write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
+            .json_flat => try json_writer.writeJsonFlat(&writer.interface, &result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &result),
             .csv => try json_writer.writeCsv(&writer.interface, &result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &result, '\t'),

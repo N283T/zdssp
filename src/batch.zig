@@ -380,7 +380,7 @@ fn processOneFileImpl(
     if (output_dir) |out_dir| {
         // Generate output filename (replace extension with .dssp.json or .dssp)
         const output_ext = switch (config.output_format) {
-            .json => ".dssp.json",
+            .json, .json_flat => ".dssp.json",
             .legacy => ".dssp",
             .csv => ".dssp.csv",
             .tsv => ".dssp.tsv",
@@ -424,6 +424,7 @@ fn processOneFileImpl(
         var writer = file.writer(&write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &dssp_result),
+            .json_flat => try json_writer.writeJsonFlat(&writer.interface, &dssp_result),
             .legacy => try json_writer.writeLegacy(&writer.interface, &dssp_result),
             .csv => try json_writer.writeCsv(&writer.interface, &dssp_result, ','),
             .tsv => try json_writer.writeCsv(&writer.interface, &dssp_result, '\t'),

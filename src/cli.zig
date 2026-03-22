@@ -52,6 +52,8 @@ pub fn parseArgs(args: []const []const u8) ?Config {
             if (i >= args.len) fatal("--format requires json or legacy");
             if (std.mem.eql(u8, args[i], "json")) {
                 config.output_format = .json;
+            } else if (std.mem.eql(u8, args[i], "json-flat")) {
+                config.output_format = .json_flat;
             } else if (std.mem.eql(u8, args[i], "legacy")) {
                 config.output_format = .legacy;
             } else if (std.mem.eql(u8, args[i], "csv")) {
@@ -59,7 +61,7 @@ pub fn parseArgs(args: []const []const u8) ?Config {
             } else if (std.mem.eql(u8, args[i], "tsv")) {
                 config.output_format = .tsv;
             } else {
-                fatal("--format must be 'json', 'legacy', 'csv', or 'tsv'");
+                fatal("--format must be 'json', 'json-flat', 'legacy', 'csv', or 'tsv'");
             }
         } else if (std.mem.eql(u8, arg, "--input-format")) {
             i += 1;
@@ -170,7 +172,7 @@ pub fn printUsage() void {
         \\Options:
         \\  -i, --input FILE       Input structure file or directory
         \\  -o, --output FILE      Output file (default: stdout, single file mode only)
-        \\  -f, --format FORMAT    Output format: json, legacy, csv, or tsv (default: json)
+        \\  -f, --format FORMAT    Output format: json, json-flat, legacy, csv, or tsv (default: json)
         \\      --input-format FMT Input format: json, cif, mmcif, or pdb (auto-detected)
         \\      --model N          Model number to process (default: 1)
         \\      --no-accessibility Skip surface accessibility calculation
