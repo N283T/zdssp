@@ -90,10 +90,10 @@ pub const PdbParser = struct {
 
     /// Parse PDB from a string
     pub fn parse(self: *PdbParser, source: []const u8) ParseError!ParseResult {
-        var atoms = std.ArrayListUnmanaged(TempAtom){};
+        var atoms = std.ArrayListUnmanaged(TempAtom).empty;
         defer atoms.deinit(self.allocator);
 
-        var ss_bonds = std.ArrayListUnmanaged(SSBond){};
+        var ss_bonds = std.ArrayListUnmanaged(SSBond).empty;
         defer ss_bonds.deinit(self.allocator);
 
         var first_alt_loc: ?u8 = null;
@@ -282,7 +282,7 @@ pub const PdbParser = struct {
     /// Build Residue structs from collected atoms
     fn buildResidues(self: *PdbParser, atoms: []const TempAtom, ss_bond_list: []const SSBond) ParseError!ParseResult {
         // Group atoms by (chain_id, seq_id, ins_code)
-        var residue_starts = std.ArrayListUnmanaged(usize){};
+        var residue_starts = std.ArrayListUnmanaged(usize).empty;
         defer residue_starts.deinit(self.allocator);
 
         var prev_chain: u8 = 0;

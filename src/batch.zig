@@ -185,7 +185,8 @@ const MAX_RECURSION_DEPTH: usize = 100;
 /// Scan a single directory level and add matching files to the list
 fn scanDirectoryLevel(
     allocator: Allocator,
-    base_dir: std.fs.Dir,
+    io: std.Io,
+    base_dir: std.Io.Dir,
     relative_prefix: []const u8,
     format: InputFormat,
     recursive: bool,
@@ -198,14 +199,14 @@ fn scanDirectoryLevel(
     var dir = if (relative_prefix.len == 0)
         base_dir
     else
-        try base_dir.openDir(relative_prefix, .{ .iterate = true });
-    defer if (relative_prefix.len > 0) dir.close();
+        try base_dir.openDir(io, relative_prefix, .{ .iterate = true });
+    defer if (relative_prefix.len > 0) dir.close(io);
 
     var iter = dir.iterate();
-    while (try iter.next()) |entry| {
+    while (try iter.next(io)) |entry| {
         const name = entry.name;
         // Skip filenames with path separators (defense in depth)
-        if (std.mem.indexOfAny(u8, name, "/\\") != null) continue;
+        if (std.mem.findAny(u8, name, "/\\") != null) continue;
 
         // Skip hidden files and directories (starting with '.')
         if (name.len > 0 and name[0] == '.') continue;
@@ -220,7 +221,7 @@ fn scanDirectoryLevel(
                     try std.fs.path.join(allocator, &.{ relative_prefix, name });
                 defer allocator.free(subdir_path);
 
-                try scanDirectoryLevel(allocator, base_dir, subdir_path, format, recursive, files, depth + 1);
+                try scanDirectoryLevel(allocator, io, base_dir, subdir_path, format, recursive, files, depth + 1);
             }
             continue;
         }
@@ -242,19 +243,19 @@ fn scanDirectoryLevel(
 
 /// Scan directory for structure files
 /// When recursive is true, descends into subdirectories and returns relative paths
-pub fn scanDirectory(allocator: Allocator, dir_path: []const u8, format: InputFormat, recursive: bool) ![][]const u8 {
-    var files = std.ArrayListUnmanaged([]const u8){};
+pub fn scanDirectory(allocator: Allocator, io: std.Io, dir_path: []const u8, format: InputFormat, recursive: bool) ![][]const u8 {
+    var files = std.ArrayListUnmanaged([]const u8).empty;
     errdefer {
         for (files.items) |f| allocator.free(f);
         files.deinit(allocator);
     }
 
-    var dir = std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch |err| {
+    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch |err| {
         return err;
     };
-    defer dir.close();
+    defer dir.close(io);
 
-    try scanDirectoryLevel(allocator, dir, "", format, recursive, &files, 0);
+    try scanDirectoryLevel(allocator, io, dir, "", format, recursive, &files, 0);
 
     // Sort for deterministic ordering
     std.mem.sort([]const u8, files.items, {}, struct {
@@ -273,12 +274,12 @@ const MAX_FILE_SIZE = 256 * 1024 * 1024;
 const OUTPUT_BUF_SIZE = 256 * 1024;
 
 /// Write batch timing data to JSON file (summary only, wall time)
-pub fn writeTimingJson(result: BatchResult, path: []const u8) !void {
-    const file = try std.fs.cwd().createFile(path, .{});
-    defer file.close();
+pub fn writeTimingJson(io: std.Io, result: BatchResult, path: []const u8) !void {
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
 
     var write_buf: [4096]u8 = undefined;
-    var buffered = file.writer(&write_buf);
+    var buffered = std.Io.File.Writer.initStreaming(file, io, &write_buf);
     const writer = &buffered.interface;
 
     const ns_to_ms = 1_000_000.0;
@@ -303,13 +304,14 @@ pub fn writeTimingJson(result: BatchResult, path: []const u8) !void {
 /// Process a single file and return result
 fn processOneFile(
     arena: Allocator,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     filename: []const u8,
     config: BatchConfig,
     n_threads: usize,
 ) FileResult {
-    return processOneFileImpl(arena, input_dir, output_dir, filename, config, n_threads) catch |err| {
+    return processOneFileImpl(arena, io, input_dir, output_dir, filename, config, n_threads) catch |err| {
         return FileResult{
             .filename = filename,
             .n_residues = 0,
@@ -323,6 +325,7 @@ fn processOneFile(
 /// Internal implementation that returns errors
 fn processOneFileImpl(
     arena: Allocator,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     filename: []const u8,
@@ -339,7 +342,7 @@ fn processOneFileImpl(
         config.input_format;
 
     // Read input file (mmap for non-compressed, heap for gzip)
-    var mapped = try gzip.readFileMapped(arena, input_path);
+    var mapped = try gzip.readFileMapped(arena, io, input_path);
     defer mapped.deinit();
     const input_data = mapped.data;
 
@@ -362,7 +365,7 @@ fn processOneFileImpl(
     };
 
     // Time DSSP calculation only
-    var timer = try std.time.Timer.start();
+    const dssp_start = std.Io.Timestamp.now(io, .awake);
 
     // Run DSSP calculation
     const dssp_config = DsspConfig{
@@ -371,10 +374,10 @@ fn processOneFileImpl(
         .n_threads = n_threads,
     };
 
-    var dssp_result = try dssp.calculateFromParseResult(arena, parse_result, dssp_config);
+    var dssp_result = try dssp.calculateFromParseResult(arena, io, parse_result, dssp_config);
     defer dssp_result.deinit();
 
-    const dssp_time_ns = timer.read();
+    const dssp_time_ns: u64 = @intCast(dssp_start.untilNow(io, .awake).nanoseconds);
     const n_residues = dssp_result.statistics.total_residues;
 
     // Write output if directory specified
@@ -416,14 +419,14 @@ fn processOneFileImpl(
 
         // Create parent directories if needed (for recursive mode)
         if (std.fs.path.dirname(output_path)) |parent| {
-            try std.fs.cwd().makePath(parent);
+            try std.Io.Dir.cwd().createDirPath(io, parent);
         }
 
-        const file = try std.fs.cwd().createFile(output_path, .{});
-        defer file.close();
+        const file = try std.Io.Dir.cwd().createFile(io, output_path, .{});
+        defer file.close(io);
 
         var write_buf: [OUTPUT_BUF_SIZE]u8 = undefined;
-        var writer = file.writer(&write_buf);
+        var writer = std.Io.File.Writer.initStreaming(file, io, &write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &dssp_result),
             .json_flat => try json_writer.writeJsonFlat(&writer.interface, &dssp_result),
@@ -446,15 +449,16 @@ fn processOneFileImpl(
 /// Run batch processing sequentially
 pub fn runBatchSequential(
     allocator: Allocator,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
 ) !BatchResult {
     // Start total timer
-    var total_timer = try std.time.Timer.start();
+    const total_start = std.Io.Timestamp.now(io, .awake);
 
     // Scan directory for files
-    const files = try scanDirectory(allocator, input_dir, config.input_format, config.recursive);
+    const files = try scanDirectory(allocator, io, input_dir, config.input_format, config.recursive);
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -462,7 +466,7 @@ pub fn runBatchSequential(
 
     // Create output directory if specified
     if (output_dir) |out_dir| {
-        try std.fs.cwd().makePath(out_dir);
+        try std.Io.Dir.cwd().createDirPath(io, out_dir);
     }
 
     // Allocate and zero-initialize results (defensive against skipped slots on OOM)
@@ -493,6 +497,7 @@ pub fn runBatchSequential(
         // Process file
         var result = processOneFile(
             arena.allocator(),
+            io,
             input_dir,
             output_dir,
             filename,
@@ -519,7 +524,7 @@ pub fn runBatchSequential(
 
     log.info("\n", .{});
 
-    const total_time_ns = total_timer.read();
+    const total_time_ns: u64 = @intCast(total_start.untilNow(io, .awake).nanoseconds);
 
     return BatchResult{
         .total_files = files.len,
@@ -540,6 +545,7 @@ pub fn runBatchSequential(
 /// - `next_file` and `processed_count` use atomic operations
 const ParallelContext = struct {
     files: []const []const u8,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
@@ -588,6 +594,7 @@ fn parallelWorker(ctx: *ParallelContext) void {
         // Process file (single-threaded DSSP per file in file-parallel mode)
         var result = processOneFile(
             arena.allocator(),
+            ctx.io,
             ctx.input_dir,
             ctx.output_dir,
             filename,
@@ -611,15 +618,16 @@ fn parallelWorker(ctx: *ParallelContext) void {
 /// Uses file-level parallelism: N files in parallel, 1 thread per file.
 pub fn runBatchParallel(
     allocator: Allocator,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
 ) !BatchResult {
     // Start total timer
-    var total_timer = try std.time.Timer.start();
+    const total_start = std.Io.Timestamp.now(io, .awake);
 
     // Scan directory for files
-    const files = try scanDirectory(allocator, input_dir, config.input_format, config.recursive);
+    const files = try scanDirectory(allocator, io, input_dir, config.input_format, config.recursive);
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -631,7 +639,7 @@ pub fn runBatchParallel(
             .successful = 0,
             .failed = 0,
             .total_dssp_time_ns = 0,
-            .total_time_ns = total_timer.read(),
+            .total_time_ns = @intCast(total_start.untilNow(io, .awake).nanoseconds),
             .file_results = try allocator.alloc(FileResult, 0),
             .allocator = allocator,
         };
@@ -639,7 +647,7 @@ pub fn runBatchParallel(
 
     // Create output directory if specified
     if (output_dir) |out_dir| {
-        try std.fs.cwd().makePath(out_dir);
+        try std.Io.Dir.cwd().createDirPath(io, out_dir);
     }
 
     // Allocate and zero-initialize results (defensive against skipped slots on OOM)
@@ -657,12 +665,13 @@ pub fn runBatchParallel(
     // For single file or single thread, use sequential
     if (files.len == 1 or n_threads <= 1) {
         allocator.free(file_results);
-        return runBatchSequential(allocator, input_dir, output_dir, config);
+        return runBatchSequential(allocator, io, input_dir, output_dir, config);
     }
 
     // Create shared context
     var ctx = ParallelContext{
         .files = files,
+        .io = io,
         .input_dir = input_dir,
         .output_dir = output_dir,
         .config = config,
@@ -694,7 +703,7 @@ pub fn runBatchParallel(
         while (ctx.processed_count.load(.acquire) < files.len) {
             const processed = ctx.processed_count.load(.acquire);
             log.info("\rProcessing: {d}/{d}", .{ processed, files.len });
-            std.Thread.sleep(50 * std.time.ns_per_ms);
+            std.Io.sleep(io, .{ .nanoseconds = 50 * std.time.ns_per_ms }, .awake) catch {};
         }
         log.info("\rProcessing: {d}/{d}\n", .{ files.len, files.len });
     }
@@ -718,7 +727,7 @@ pub fn runBatchParallel(
         }
     }
 
-    const total_time_ns = total_timer.read();
+    const total_time_ns: u64 = @intCast(total_start.untilNow(io, .awake).nanoseconds);
 
     return BatchResult{
         .total_files = files.len,
@@ -737,6 +746,7 @@ pub fn runBatchParallel(
 /// - residue: 1 file at a time, N threads for accessibility calculation
 pub fn runBatch(
     allocator: Allocator,
+    io: std.Io,
     input_dir: []const u8,
     output_dir: ?[]const u8,
     config: BatchConfig,
@@ -750,11 +760,11 @@ pub fn runBatch(
     return switch (config.parallelism) {
         // File-level parallelism: N files in parallel, 1 thread per file
         .file => if (n_threads <= 1)
-            runBatchSequential(allocator, input_dir, output_dir, config)
+            runBatchSequential(allocator, io, input_dir, output_dir, config)
         else
-            runBatchParallel(allocator, input_dir, output_dir, config),
+            runBatchParallel(allocator, io, input_dir, output_dir, config),
         // Residue-level parallelism: sequential files, N threads per file
-        .residue => runBatchSequential(allocator, input_dir, output_dir, config),
+        .residue => runBatchSequential(allocator, io, input_dir, output_dir, config),
     };
 }
 

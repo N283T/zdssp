@@ -122,16 +122,16 @@ pub const CalculateError = json_parser.ParseError || error{OutOfMemory};
 ///  9. Calculate PP-II helices
 /// 10. (Optional) Calculate surface accessibility
 /// 11. Collect statistics
-pub fn calculate(allocator: Allocator, json_data: []const u8, config: DsspConfig) CalculateError!DsspResult {
+pub fn calculate(allocator: Allocator, io: std.Io, json_data: []const u8, config: DsspConfig) CalculateError!DsspResult {
     // Step 1: Parse JSON input
     const parse_result = try json_parser.parseJsonInput(allocator, json_data);
-    return calculateFromParseResult(allocator, parse_result, config);
+    return calculateFromParseResult(allocator, io, parse_result, config);
 }
 
 /// Run the full DSSP algorithm on a pre-parsed structure.
 ///
 /// This allows using any parser (JSON, mmCIF, PDB) that produces ParseResult.
-pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.ParseResult, config: DsspConfig) CalculateError!DsspResult {
+pub fn calculateFromParseResult(allocator: Allocator, io: std.Io, parse_result: json_parser.ParseResult, config: DsspConfig) CalculateError!DsspResult {
     const ss_bonds = parse_result.ss_bonds;
     const side_chain_storage = parse_result.side_chain_storage;
 
@@ -143,19 +143,19 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
 
     var timings = StepTimings{};
     const collect_timing = config.collect_timing;
-    var total_start: i128 = 0;
-    var step_start: i128 = 0;
+    var total_start: std.Io.Timestamp = undefined;
+    var step_start: std.Io.Timestamp = undefined;
 
     if (collect_timing) {
-        total_start = std.time.nanoTimestamp();
+        total_start = std.Io.Timestamp.now(io, .awake);
         step_start = total_start;
     }
 
     // Step 2: Detect chain breaks
     residue_mod.detectChainBreaks(residues);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.chain_breaks_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.chain_breaks_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
@@ -167,16 +167,16 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
     // Step 4: Assign hydrogens
     residue_mod.assignHydrogen(residues);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.hydrogen_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.hydrogen_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
     // Step 5: Calculate backbone geometry
     residue_mod.calculateGeometry(residues);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.geometry_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.geometry_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
@@ -207,40 +207,40 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
     std.mem.sort([2]u32, near_pairs, PairComparator{}, PairComparator.lessThan);
 
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.near_pairs_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.near_pairs_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
     // Step 8: Calculate H-bond energies
     hbond_mod.calculateHBondEnergies(residues, near_pairs);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.hbond_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.hbond_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
     // Step 9: Calculate beta sheets
     beta_sheet.calculateBetaSheets(residues, near_pairs, allocator) catch return CalculateError.OutOfMemory;
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.beta_sheet_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.beta_sheet_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
     // Step 10: Calculate helices
     helix.calculateAlphaHelices(residues, config.prefer_pi_helices);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.helix_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.helix_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
     // Step 11: Calculate PP-II helices
     helix.calculatePPHelices(residues, config.pp_stretch);
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.pp_helix_ns = @intCast(now - step_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.pp_helix_ns = @intCast(step_start.durationTo(now).nanoseconds);
         step_start = now;
     }
 
@@ -249,9 +249,9 @@ pub fn calculateFromParseResult(allocator: Allocator, parse_result: json_parser.
         accessibility_mod.calculateAccessibilitiesParallel(residues, allocator, config.n_threads) catch return CalculateError.OutOfMemory;
     }
     if (collect_timing) {
-        const now = std.time.nanoTimestamp();
-        timings.accessibility_ns = @intCast(now - step_start);
-        timings.total_ns = @intCast(now - total_start);
+        const now = std.Io.Timestamp.now(io, .awake);
+        timings.accessibility_ns = @intCast(step_start.durationTo(now).nanoseconds);
+        timings.total_ns = @intCast(total_start.durationTo(now).nanoseconds);
     }
 
     // Step 13: Collect statistics
@@ -408,7 +408,7 @@ test "calculate - minimal input" {
     ;
 
     const allocator = std.testing.allocator;
-    var result = try calculate(allocator, input, .{});
+    var result = try calculate(allocator, std.testing.io, input, .{});
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u32, 3), result.statistics.total_residues);
@@ -446,7 +446,7 @@ test "calculate - chain break detection" {
     ;
 
     const allocator = std.testing.allocator;
-    var result = try calculate(allocator, input, .{});
+    var result = try calculate(allocator, std.testing.io, input, .{});
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u32, 1), result.statistics.chain_breaks);
@@ -499,7 +499,7 @@ test "calculate - filters incomplete residues" {
     ;
 
     const allocator = std.testing.allocator;
-    var result = try calculate(allocator, input, .{});
+    var result = try calculate(allocator, std.testing.io, input, .{});
     defer result.deinit();
 
     // Second residue is incomplete (missing C, O), should be filtered out
@@ -550,7 +550,7 @@ test "calculate - deduplicates by chain_id and seq_id" {
     ;
 
     const allocator = std.testing.allocator;
-    var result = try calculate(allocator, input, .{});
+    var result = try calculate(allocator, std.testing.io, input, .{});
     defer result.deinit();
 
     // Two residues have seq_id=1, only first should be kept

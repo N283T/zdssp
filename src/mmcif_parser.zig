@@ -150,13 +150,13 @@ pub const MmcifParser = struct {
     /// Parse mmCIF from a string
     /// Streams atom data directly into Residue structs without intermediate TempAtom buffer
     pub fn parse(self: *MmcifParser, source: []const u8) ParseError!ParseResult {
-        var residues = std.ArrayListUnmanaged(Residue){};
+        var residues = std.ArrayListUnmanaged(Residue).empty;
         defer residues.deinit(self.allocator);
 
-        var side_chains = std.ArrayListUnmanaged(SideChainAtom){};
+        var side_chains = std.ArrayListUnmanaged(SideChainAtom).empty;
         defer side_chains.deinit(self.allocator);
 
-        var res_info = std.ArrayListUnmanaged(ResidueParseInfo){};
+        var res_info = std.ArrayListUnmanaged(ResidueParseInfo).empty;
         defer res_info.deinit(self.allocator);
 
         // Pre-allocate based on file size estimate (~80 bytes per atom line,
@@ -166,7 +166,7 @@ pub const MmcifParser = struct {
         residues.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
         res_info.ensureTotalCapacity(self.allocator, estimated_atoms / 8) catch {};
 
-        var ss_bonds = std.ArrayListUnmanaged(SSBond){};
+        var ss_bonds = std.ArrayListUnmanaged(SSBond).empty;
         defer ss_bonds.deinit(self.allocator);
 
         // Parse atom_site (streaming into residues)
@@ -435,7 +435,7 @@ pub const MmcifParser = struct {
 
     /// Find a loop with the given tag prefix
     fn findLoop(self: *MmcifParser, tokenizer: *cif.Tokenizer, prefix: []const u8) ?LoopInfo {
-        var tags = std.ArrayListUnmanaged([]const u8){};
+        var tags = std.ArrayListUnmanaged([]const u8).empty;
         defer tags.deinit(self.allocator);
 
         var in_target_loop = false;

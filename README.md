@@ -14,8 +14,7 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 
 ## Requirements
 
-- Zig 0.15.0 or later
-- zlib (`-lz`, available on all major platforms)
+- Zig 0.16.0 or later
 
 ## Installation
 
@@ -133,7 +132,7 @@ src/
   simd.zig             SIMD utilities
   thread_pool.zig      Generic thread pool
   batch.zig            Batch processing
-  gzip.zig             Gzip decompression (C zlib) + mmap I/O
+  gzip.zig             Gzip decompression (native flate) + mmap I/O
 ```
 
 ## Performance

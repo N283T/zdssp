@@ -16,16 +16,17 @@ const OUTPUT_BUF_SIZE = 256 * 1024;
 
 /// Write timing data to JSON file for single file mode
 fn writeTimingJson(
+    io: std.Io,
     path: []const u8,
     n_residues: usize,
     parse_time_ns: u64,
     timings: ?dssp.StepTimings,
 ) !void {
-    const file = try std.fs.cwd().createFile(path, .{});
-    defer file.close();
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
 
     var buf: [4096]u8 = undefined;
-    var buffered = file.writer(&buf);
+    var buffered = std.Io.File.Writer.initStreaming(file, io, &buf);
     const writer = &buffered.interface;
 
     const toMs = struct {
@@ -60,13 +61,12 @@ fn writeTimingJson(
     try buffered.interface.flush();
 }
 
-pub fn main() !void {
-    var gpa: std.heap.GeneralPurposeAllocator(.{}) = .init;
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const io = init.io;
 
-    const args = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, args);
+    const args_z = try init.minimal.args.toSlice(init.arena.allocator());
+    const args: []const []const u8 = @ptrCast(args_z);
 
     const config = cli.parseArgs(args) orelse return;
 
@@ -78,23 +78,23 @@ pub fn main() !void {
 
     // Check if input is a directory (batch mode)
     const is_directory = blk: {
-        const stat = std.fs.cwd().statFile(input_path) catch break :blk false;
+        const stat = std.Io.Dir.cwd().statFile(io, input_path, .{}) catch break :blk false;
         break :blk stat.kind == .directory;
     };
 
     if (is_directory) {
-        return runBatchMode(allocator, input_path, config);
+        return runBatchMode(allocator, io, input_path, config);
     }
 
     // Single file mode
     const input_format = config.input_format orelse cli.detectFormat(input_path);
 
     // Start timing for parsing
-    var timer = std.time.Timer.start() catch null;
+    const parse_start = std.Io.Timestamp.now(io, .awake);
     var parse_time_ns: u64 = 0;
 
     // Read input file (handles gzip compression automatically)
-    const input_data = gzip.readFileMaybeCompressed(allocator, input_path) catch |err| {
+    const input_data = gzip.readFileMaybeCompressed(allocator, io, input_path) catch |err| {
         log.err("Error reading input file: {}\n", .{err});
         cli.fatal("Could not read input file");
     };
@@ -127,10 +127,9 @@ pub fn main() !void {
     };
 
     // Record parse time
-    if (timer) |*t| {
-        parse_time_ns = t.read();
-        t.reset();
-    }
+    parse_time_ns = @intCast(parse_start.untilNow(io, .awake).nanoseconds);
+    const dssp_start = std.Io.Timestamp.now(io, .awake);
+    _ = dssp_start;
 
     // Run DSSP calculation
     const collect_timing = config.show_timing or config.timing_json_path != null;
@@ -141,7 +140,7 @@ pub fn main() !void {
         .collect_timing = collect_timing,
     };
 
-    var result = dssp.calculateFromParseResult(allocator, parse_result, dssp_config) catch |err| {
+    var result = dssp.calculateFromParseResult(allocator, io, parse_result, dssp_config) catch |err| {
         log.err("Error in DSSP calculation: {}\n", .{err});
         cli.fatal("DSSP calculation failed");
     };
@@ -184,6 +183,7 @@ pub fn main() !void {
     // Write timing to JSON file if requested
     if (config.timing_json_path) |timing_path| {
         writeTimingJson(
+            io,
             timing_path,
             result.statistics.total_residues,
             parse_time_ns,
@@ -197,13 +197,13 @@ pub fn main() !void {
     // Write output
     var write_buf: [OUTPUT_BUF_SIZE]u8 = undefined;
     if (config.output_path) |output_path| {
-        const file = std.fs.cwd().createFile(output_path, .{}) catch |err| {
+        const file = std.Io.Dir.cwd().createFile(io, output_path, .{}) catch |err| {
             log.err("Error creating output file: {}\n", .{err});
             cli.fatal("Could not create output file");
         };
-        defer file.close();
+        defer file.close(io);
 
-        var writer = file.writer(&write_buf);
+        var writer = std.Io.File.Writer.initStreaming(file, io, &write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
             .json_flat => try json_writer.writeJsonFlat(&writer.interface, &result),
@@ -214,8 +214,8 @@ pub fn main() !void {
         }
         try writer.interface.flush();
     } else {
-        const stdout = std.fs.File.stdout();
-        var writer = stdout.writer(&write_buf);
+        const stdout = std.Io.File.stdout();
+        var writer = std.Io.File.Writer.initStreaming(stdout, io, &write_buf);
         switch (config.output_format) {
             .json => try json_writer.writeJson(&writer.interface, &result),
             .json_flat => try json_writer.writeJsonFlat(&writer.interface, &result),
@@ -229,7 +229,7 @@ pub fn main() !void {
 }
 
 /// Run batch processing on a directory
-fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: cli.Config) !void {
+fn runBatchMode(allocator: std.mem.Allocator, io: std.Io, input_dir: []const u8, config: cli.Config) !void {
     const batch_config = batch.BatchConfig{
         .n_threads = config.n_threads,
         .parallelism = config.parallelism,
@@ -248,7 +248,7 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: cli
         .recursive = config.recursive,
     };
 
-    var result = batch.runBatch(allocator, input_dir, config.output_dir, batch_config) catch |err| {
+    var result = batch.runBatch(allocator, io, input_dir, config.output_dir, batch_config) catch |err| {
         log.err("Batch processing failed: {}\n", .{err});
         cli.fatal("Batch processing failed");
     };
@@ -261,7 +261,7 @@ fn runBatchMode(allocator: std.mem.Allocator, input_dir: []const u8, config: cli
 
     // Write timing to JSON file if requested
     if (config.timing_json_path) |timing_path| {
-        batch.writeTimingJson(result, timing_path) catch |err| {
+        batch.writeTimingJson(io, result, timing_path) catch |err| {
             log.err("Error writing timing JSON: {}\n", .{err});
             cli.fatal("Could not write timing JSON file");
         };

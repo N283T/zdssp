@@ -28,21 +28,21 @@ pub fn err(comptime fmt: []const u8, args: anytype) void {
     write(fmt, args);
 }
 
-/// Thread-safe write to stderr using FixedBufferStream for atomic output.
+/// Thread-safe write to stderr using a fixed Writer for atomic output.
 /// On format overflow, writes the truncated buffer rather than discarding it.
 fn write(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    nosuspend fbs.writer().print(fmt, args) catch {
+    var fw = std.Io.Writer.fixed(&buf);
+    nosuspend fw.print(fmt, args) catch {
         // Format overflow: write what we have (truncated)
     };
-    const written = fbs.getWritten();
+    const written = fw.buffered();
     if (written.len == 0) return;
 
     var wbuf: [0]u8 = undefined;
-    const w = std.debug.lockStderrWriter(&wbuf);
-    defer std.debug.unlockStderrWriter();
-    nosuspend w.writeAll(written) catch return;
+    const stderr = std.debug.lockStderr(&wbuf);
+    defer std.debug.unlockStderr();
+    nosuspend stderr.file_writer.interface.writeAll(written) catch return;
 }
 
 // ============================================================================
