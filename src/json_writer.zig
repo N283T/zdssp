@@ -470,15 +470,15 @@ test "writeJson - basic output" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try writeJson(buf.writer(allocator), &result);
+    try writeJson(&buf.writer, &result);
 
-    const output = buf.items;
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"chain_id\": \"A\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"secondary_structure\": \"H\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"total_residues\": 1") != null);
+    const output = buf.written();
+    try std.testing.expect(std.mem.find(u8, output, "\"chain_id\": \"A\"") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"secondary_structure\": \"H\"") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"total_residues\": 1") != null);
 }
 
 test "writeLegacy - produces output" {
@@ -507,13 +507,13 @@ test "writeLegacy - produces output" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try writeLegacy(buf.writer(allocator), &result);
+    try writeLegacy(&buf.writer, &result);
 
-    const output = buf.items;
-    try std.testing.expect(std.mem.indexOf(u8, output, "RESIDUE") != null);
+    const output = buf.written();
+    try std.testing.expect(std.mem.find(u8, output, "RESIDUE") != null);
     try std.testing.expect(output.len > 100);
 }
 
@@ -547,17 +547,17 @@ test "writeJson - no warnings when no near-threshold residues" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try writeJson(buf.writer(allocator), &result);
+    try writeJson(&buf.writer, &result);
 
-    const output = buf.items;
+    const output = buf.written();
 
     // Should NOT have warnings section when no near-threshold residues
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"warnings\":") == null);
+    try std.testing.expect(std.mem.find(u8, output, "\"warnings\":") == null);
     // Should still have near_threshold field in residue
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": false") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"near_threshold\": false") != null);
 }
 
 test "writeJson - near_threshold detection" {
@@ -616,23 +616,23 @@ test "writeJson - near_threshold detection" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try writeJson(buf.writer(allocator), &result);
+    try writeJson(&buf.writer, &result);
 
-    const output = buf.items;
+    const output = buf.written();
 
     // Should have warnings section with 1 near-threshold residue
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"warnings\":") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold_count\": 1") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"warnings\":") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"near_threshold_count\": 1") != null);
 
     // Check that warnings list uses chain_id:seq_id format
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"A:2\"") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"A:2\"") != null);
 
     // Check individual residue near_threshold fields
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"near_threshold\": false") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"near_threshold\": true") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"near_threshold\": false") != null);
 }
 
 test "getThresholdMargin - edge cases" {
@@ -734,26 +734,26 @@ test "writeCsv - header and data" {
     };
 
     // Test CSV
-    var csv_buf: std.ArrayListAligned(u8, null) = .empty;
-    defer csv_buf.deinit(allocator);
-    try writeCsv(csv_buf.writer(allocator), &result, ',');
-    const csv = csv_buf.items;
+    var csv_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer csv_buf.deinit();
+    try writeCsv(&csv_buf.writer, &result, ',');
+    const csv = csv_buf.written();
 
     // Header check
     try std.testing.expect(std.mem.startsWith(u8, csv, "chain_id,seq_id,compound_id,aa,ss,acc,phi,psi,omega,tco,kappa,alpha\n"));
     // Data: helix residue has phi/psi, loop has null angles (empty fields)
-    try std.testing.expect(std.mem.indexOf(u8, csv, "A,1,ALA,A,H,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, csv, "-57.8") != null);
-    try std.testing.expect(std.mem.indexOf(u8, csv, "A,2,GLY,G, ,") != null);
+    try std.testing.expect(std.mem.find(u8, csv, "A,1,ALA,A,H,") != null);
+    try std.testing.expect(std.mem.find(u8, csv, "-57.8") != null);
+    try std.testing.expect(std.mem.find(u8, csv, "A,2,GLY,G, ,") != null);
 
     // Test TSV (same data, different delimiter)
-    var tsv_buf: std.ArrayListAligned(u8, null) = .empty;
-    defer tsv_buf.deinit(allocator);
-    try writeCsv(tsv_buf.writer(allocator), &result, '\t');
-    const tsv = tsv_buf.items;
+    var tsv_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer tsv_buf.deinit();
+    try writeCsv(&tsv_buf.writer, &result, '\t');
+    const tsv = tsv_buf.written();
 
     try std.testing.expect(std.mem.startsWith(u8, tsv, "chain_id\tseq_id\t"));
-    try std.testing.expect(std.mem.indexOf(u8, tsv, "A\t1\tALA\tA\tH\t") != null);
+    try std.testing.expect(std.mem.find(u8, tsv, "A\t1\tALA\tA\tH\t") != null);
 }
 
 test "writeJsonFlat - compact output" {
@@ -794,19 +794,19 @@ test "writeJsonFlat - compact output" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
-    try writeJsonFlat(buf.writer(allocator), &result);
-    const output = buf.items;
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    try writeJsonFlat(&buf.writer, &result);
+    const output = buf.written();
 
     // Valid JSON array structure
     try std.testing.expect(std.mem.startsWith(u8, output, "[\n"));
     try std.testing.expect(std.mem.endsWith(u8, output, "]\n"));
     // First residue has angles
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"ss\":\"H\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"phi\":-57.8") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"ss\":\"H\"") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"phi\":-57.8") != null);
     // Second residue has no angles (omitted, not null)
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"ss\":\" \"") != null);
+    try std.testing.expect(std.mem.find(u8, output, "\"ss\":\" \"") != null);
     // Comma between objects
-    try std.testing.expect(std.mem.indexOf(u8, output, "},\n") != null);
+    try std.testing.expect(std.mem.find(u8, output, "},\n") != null);
 }

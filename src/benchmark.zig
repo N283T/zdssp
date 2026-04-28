@@ -74,19 +74,19 @@ fn formatDuration(ns: u64) struct { value: f64, unit: []const u8 } {
     }
 }
 
-fn runBenchmark(comptime name: []const u8, comptime func: anytype, args: anytype, iterations: usize) u64 {
+fn runBenchmark(io: std.Io, comptime name: []const u8, comptime func: anytype, args: anytype, iterations: usize) u64 {
     // Warmup
     for (0..@min(3, iterations)) |_| {
         const result = @call(.auto, func, args);
         doNotOptimize(result);
     }
 
-    var timer = std.time.Timer.start() catch return 0;
+    const start = std.Io.Timestamp.now(io, .awake);
     for (0..iterations) |_| {
         const result = @call(.auto, func, args);
         doNotOptimize(result);
     }
-    const elapsed = timer.read();
+    const elapsed: u64 = @intCast(start.untilNow(io, .awake).nanoseconds);
 
     const per_iter = elapsed / iterations;
     const d = formatDuration(per_iter);
@@ -138,10 +138,9 @@ fn benchHBondEnergies(residues: []Residue, pairs: [][2]u32) void {
 // Main benchmark runner
 // ---------------------------------------------------------------------------
 
-pub fn main() !void {
-    var gpa: std.heap.GeneralPurposeAllocator(.{}) = .init;
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const io = init.io;
 
     const sizes = [_]usize{ 50, 100, 500, 1000 };
 
@@ -162,6 +161,7 @@ pub fn main() !void {
 
         // Near pair finding
         const brute_ns = runBenchmark(
+            io,
             "findNearPairs (brute force O(N²))",
             benchFindNearPairsBruteForce,
             .{ residues, allocator },
@@ -169,6 +169,7 @@ pub fn main() !void {
         );
 
         const grid_ns = runBenchmark(
+            io,
             "findNearPairs (spatial hash grid)",
             benchFindNearPairsOptimized,
             .{ residues, allocator },
@@ -188,6 +189,7 @@ pub fn main() !void {
 
         // H-bond energy calculation
         _ = runBenchmark(
+            io,
             "calculateHBondEnergies",
             benchHBondEnergies,
             .{ residues, pairs },
@@ -205,6 +207,7 @@ pub fn main() !void {
         @memcpy(residues_copy2, residues);
 
         const acc_brute_ns = runBenchmark(
+            io,
             "calculateAccessibilities (brute force)",
             benchAccessibility,
             .{ residues_copy1, allocator },
@@ -212,6 +215,7 @@ pub fn main() !void {
         );
 
         const acc_grid_ns = runBenchmark(
+            io,
             "calculateAccessibilities (spatial hash grid)",
             benchAccessibilityOptimized,
             .{ residues_copy2, allocator },

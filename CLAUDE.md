@@ -17,8 +17,8 @@ zig build test --summary all
 
 ## Dependencies
 
-- Zig 0.15+
-- C zlib (`-lz`) — linked via build.zig for gzip decompression
+- Zig 0.16+
+- Native gzip via `std.compress.flate` (no C zlib dependency)
 
 ## Project Structure
 
@@ -35,7 +35,7 @@ zig build test --summary all
   - `batch.zig` - Batch processing (Thread.spawn + atomic counter pattern)
   - `neighbor_list.zig` - Spatial hash grid (flat storage, prefix sums)
   - `accessibility.zig` - SASA calculation (multi-level SIMD fallback)
-  - `gzip.zig` - C zlib decompression + mmap I/O
+  - `gzip.zig` - Native flate decompression + mmap I/O
 - `benchmarks/` - Benchmark scripts and test data
   - `inputs/` - JSON structure files (~240k files)
   - `scripts/` - Python comparison tools
@@ -82,13 +82,6 @@ zdssp は決定的な結果を保証するため、タイブレーカーを追�
 ```
 
 詳細: `docs/MKDSSP_COMPATIBILITY.md`
-
-### Gzip Decompression (C zlib workaround)
-
-Zig 0.15 の `std.compress.flate.Decompress` は特定の有効な gzip ファイルでパニックする。
-C zlib (`gzopen`/`gzread`/`gzclose`) で回避中。
-See: https://github.com/ziglang/zig/issues/25035
-TODO: Zig 0.16+ で修正されたら native flate に戻す (2oxd.cif.gz でテスト)
 
 ## Reference Projects
 

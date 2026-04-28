@@ -130,7 +130,7 @@ pub fn writeMmcifAnnotation(writer: anytype, source: []const u8, result: *const 
     var row_model: []const u8 = "";
 
     while (lines.next()) |line| {
-        const trimmed = std.mem.trimLeft(u8, line, " \t");
+        const trimmed = std.mem.trimStart(u8, line, " \t");
 
         // Detect _atom_site tags
         if (std.ascii.startsWithIgnoreCase(trimmed, "_atom_site.")) {
@@ -315,14 +315,14 @@ test "writeDsspResidueCategory - basic" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
-    try writeDsspResidueCategory(buf.writer(allocator), &result);
-    const output = buf.items;
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    try writeDsspResidueCategory(&buf.writer, &result);
+    const output = buf.written();
 
-    try std.testing.expect(std.mem.indexOf(u8, output, "_dssp_residue.secondary_structure") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "A 1 ALA H") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "-57.8") != null);
+    try std.testing.expect(std.mem.find(u8, output, "_dssp_residue.secondary_structure") != null);
+    try std.testing.expect(std.mem.find(u8, output, "A 1 ALA H") != null);
+    try std.testing.expect(std.mem.find(u8, output, "-57.8") != null);
 }
 
 test "writeMmcifAnnotation - injects dssp_ss and dssp_residue" {
@@ -371,18 +371,18 @@ test "writeMmcifAnnotation - injects dssp_ss and dssp_residue" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
-    try writeMmcifAnnotation(buf.writer(allocator), source, &result);
-    const output = buf.items;
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    try writeMmcifAnnotation(&buf.writer, source, &result);
+    const output = buf.written();
 
     // Check _atom_site.dssp_ss tag was injected
-    try std.testing.expect(std.mem.indexOf(u8, output, "_atom_site.dssp_ss") != null);
+    try std.testing.expect(std.mem.find(u8, output, "_atom_site.dssp_ss") != null);
     // Check atom rows have SS appended (H for helix)
-    try std.testing.expect(std.mem.indexOf(u8, output, "ATOM 1 H\n") != null);
+    try std.testing.expect(std.mem.find(u8, output, "ATOM 1 H\n") != null);
     // Check _dssp_residue category was appended
-    try std.testing.expect(std.mem.indexOf(u8, output, "_dssp_residue.secondary_structure") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "A 1 ALA H") != null);
+    try std.testing.expect(std.mem.find(u8, output, "_dssp_residue.secondary_structure") != null);
+    try std.testing.expect(std.mem.find(u8, output, "A 1 ALA H") != null);
 }
 
 test "writeMmcifAnnotation - non-mmCIF source writes dssp_residue only" {
@@ -412,13 +412,13 @@ test "writeMmcifAnnotation - non-mmCIF source writes dssp_residue only" {
         .allocator = allocator,
     };
 
-    var buf: std.ArrayListAligned(u8, null) = .empty;
-    defer buf.deinit(allocator);
-    try writeMmcifAnnotation(buf.writer(allocator), source, &result);
-    const output = buf.items;
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    try writeMmcifAnnotation(&buf.writer, source, &result);
+    const output = buf.written();
 
     // No _atom_site injection (no atom_site in source)
-    try std.testing.expect(std.mem.indexOf(u8, output, "_atom_site.dssp_ss") == null);
+    try std.testing.expect(std.mem.find(u8, output, "_atom_site.dssp_ss") == null);
     // But _dssp_residue should still be present
-    try std.testing.expect(std.mem.indexOf(u8, output, "_dssp_residue.label_asym_id") != null);
+    try std.testing.expect(std.mem.find(u8, output, "_dssp_residue.label_asym_id") != null);
 }
