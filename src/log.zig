@@ -1,6 +1,6 @@
 //! Thread-safe logging for stderr output.
 //!
-//! Uses std.debug.lockStderrWriter for serialization and FixedBufferStream
+//! Uses `std.debug.lockStderr` for serialization and `std.Io.Writer.fixed`
 //! for atomic output, preventing interleaved output from parallel threads.
 //!
 //! Two log levels:
@@ -42,7 +42,14 @@ fn write(comptime fmt: []const u8, args: anytype) void {
     var wbuf: [0]u8 = undefined;
     const stderr = std.debug.lockStderr(&wbuf);
     defer std.debug.unlockStderr();
-    nosuspend stderr.file_writer.interface.writeAll(written) catch return;
+    nosuspend stderr.file_writer.interface.writeAll(written) catch {
+        // stderr is unwritable (broken pipe, closed fd, redirected to a dead
+        // process). A logger that can never speak again is just dead weight,
+        // so exit cleanly rather than continue silently for the lifetime of
+        // the process. Mirrors the conventional Unix SIGPIPE behavior of
+        // exiting with a non-zero status when downstream consumers vanish.
+        std.process.exit(1);
+    };
 }
 
 // ============================================================================

@@ -128,8 +128,6 @@ pub fn main(init: std.process.Init) !void {
 
     // Record parse time
     parse_time_ns = @intCast(parse_start.untilNow(io, .awake).nanoseconds);
-    const dssp_start = std.Io.Timestamp.now(io, .awake);
-    _ = dssp_start;
 
     // Run DSSP calculation
     const collect_timing = config.show_timing or config.timing_json_path != null;

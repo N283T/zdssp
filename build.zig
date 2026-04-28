@@ -136,6 +136,11 @@ pub fn build(b: *std.Build) void {
     // The exe root module has no `test` blocks (only `main`), so under Zig
     // 0.16's process.Init signature it would launch the CLI rather than tests.
     // Only mod_tests (the library module) carries test coverage.
+    //
+    // IMPORTANT: do NOT add `test "..."` blocks to `src/main.zig`,
+    // `src/cli.zig`, or other exe-root modules — they will be silently
+    // skipped by `zig build test`. Put new tests in modules reachable from
+    // `src/root.zig` instead, where `mod_tests` will pick them up.
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
 

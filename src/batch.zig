@@ -541,7 +541,8 @@ pub fn runBatchSequential(
 /// Thread safety notes:
 /// - `files`, `input_dir`, `output_dir`, `config` are read-only after initialization
 /// - `results` is written by multiple threads but each index is unique per thread
-/// - `result_allocator` must be thread-safe (e.g., GPA with default config)
+/// - `result_allocator` must be thread-safe (`std.process.Init.gpa` qualifies)
+/// - `io` is the threadsafe `std.Io.Threaded` instance from `std.process.Init`
 /// - `next_file` and `processed_count` use atomic operations
 const ParallelContext = struct {
     files: []const []const u8,
@@ -550,7 +551,7 @@ const ParallelContext = struct {
     output_dir: ?[]const u8,
     config: BatchConfig,
     results: []FileResult,
-    /// Must be thread-safe. GPA with default config is thread-safe.
+    /// Must be thread-safe. `std.process.Init.gpa` (or any thread-safe allocator) qualifies.
     result_allocator: Allocator,
     next_file: std.atomic.Value(usize),
     processed_count: std.atomic.Value(usize),
@@ -575,6 +576,11 @@ fn parallelWorker(ctx: *ParallelContext) void {
 
         // Copy filename to result allocator (thread-safe: each index is unique)
         const filename_copy = ctx.result_allocator.dupe(u8, filename) catch {
+            // Result allocator OOM. Without the filename, the slot in
+            // `results[file_idx]` carries no actionable signal — the user
+            // would just see a bare `failed += 1` in the summary. Log so
+            // the failure is at least observable.
+            log.err("OOM duplicating filename for batch index {d} ('{s}')\n", .{ file_idx, filename });
             const empty = ctx.result_allocator.alloc(u8, 0) catch {
                 _ = ctx.processed_count.fetchAdd(1, .release);
                 _ = arena.reset(.retain_capacity);
@@ -703,7 +709,10 @@ pub fn runBatchParallel(
         while (ctx.processed_count.load(.acquire) < files.len) {
             const processed = ctx.processed_count.load(.acquire);
             log.info("\rProcessing: {d}/{d}", .{ processed, files.len });
-            std.Io.sleep(io, .{ .nanoseconds = 50 * std.time.ns_per_ms }, .awake) catch {};
+            // If the sleep is canceled (e.g., user-initiated cancel via Io),
+            // stop polling — we'd otherwise spin until every worker finishes.
+            // Workers are still joined below, so the batch result is intact.
+            std.Io.sleep(io, .{ .nanoseconds = 50 * std.time.ns_per_ms }, .awake) catch break;
         }
         log.info("\rProcessing: {d}/{d}\n", .{ files.len, files.len });
     }
