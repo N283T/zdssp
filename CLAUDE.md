@@ -1,89 +1,23 @@
-# zdssp
+# zdssp — DSSP protein secondary structure assignment in Zig (follows mkdssp)
 
-Zig implementation of the DSSP algorithm for protein secondary structure assignment.
+## Checks
 
-## Build & Test
+- `zig build test --summary all` — all tests pass. Use `zig build -Doptimize=ReleaseFast` for anything timed or compared.
+- Oracle check: `zdssp` output must match mkdssp's secondary-structure column except for the known cases in `docs/MKDSSP_COMPATIBILITY.md`.
+  - Quick check on `testdata/cif` with Homebrew mkdssp (4.4.10 works): run `zig-out/bin/zdssp FILE -f legacy -o z.dssp` and `mkdssp --output-format dssp FILE m.dssp`, then diff column 17 of the residue lines after the `  #  RESIDUE` header.
+  - Bulk check: `benchmarks/scripts/compare.py` (uv script) compares JSON output per residue. It runs `zig-out/bin/zdssp` and the forked mkdssp at `benchmarks/external/dssp-bench/build/mkdssp` (build steps in `benchmarks/external/README.md`), on JSON inputs made by `benchmarks/scripts/generate_json.py`.
 
-```bash
-# Build
-zig build
+## Reference & data
 
-# Build optimized
-zig build -Doptimize=ReleaseFast
+- Oracle: mkdssp (PDB-REDO/dssp). The benchmark fork `N283T/dssp-bench` adds timing output and reads the JSON input format.
+- `benchmarks/inputs/` and `benchmarks/results/` are gitignored and normally empty; generate inputs before running benchmark or comparison scripts.
 
-# Run tests
-zig build test --summary all
-```
+## Invariants
 
-## Dependencies
+- H-bond threshold is energy < -0.5 kcal/mol, as in mkdssp. Residues with energies at that boundary can differ from mkdssp through float rounding; this is accepted, not a bug.
+- Bridge sorting is deterministic and deliberately differs from mkdssp, which compares only `(chain, iBegin)` and leaves ties to the sort: zdssp sorts by chain → iBegin → size (descending) → jBegin. Keep the tiebreakers.
+- Known residue-level differences and their causes are listed in `docs/MKDSSP_COMPATIBILITY.md`; a new difference outside those categories is a regression.
 
-- Zig 0.17.1+
-- Native gzip via `std.compress.flate` (no C zlib dependency)
+## Gotchas
 
-## Project Structure
-
-- `src/` - Main library source code
-  - `cif/` - Modular CIF tokenizer (char_table, types, tokenizer)
-  - `main.zig` - CLI entry point
-  - `cli.zig` - Argument parsing and config
-  - `log.zig` - Thread-safe logging (mutex-guarded stderr)
-  - `dssp.zig` - DSSP algorithm orchestration
-  - `mmcif_parser.zig` - Streaming mmCIF parser
-  - `mmcif_writer.zig` - mmCIF annotation output
-  - `json_writer.zig` - JSON/CSV/TSV/legacy output + OutputFormat enum
-  - `thread_pool.zig` - Generic ThreadPool(Context, Result) for parallelism
-  - `batch.zig` - Batch processing (Thread.spawn + atomic counter pattern)
-  - `neighbor_list.zig` - Spatial hash grid (flat storage, prefix sums)
-  - `accessibility.zig` - SASA calculation (multi-level SIMD fallback)
-  - `gzip.zig` - Native flate decompression + mmap I/O
-- `benchmarks/` - Benchmark scripts and test data
-  - `inputs/` - JSON structure files (~240k files)
-  - `scripts/` - Python comparison tools
-- `testdata/` - Test structure files (mmCIF, PDB)
-- `examples/` - Example output files (json, json-flat, legacy, csv, tsv, mmcif)
-
-## Benchmarks
-
-### Warning: Large Dataset
-
-The `benchmarks/inputs/` directory contains **~240,000 JSON structure files**.
-
-**DO NOT:**
-- Run `ls benchmarks/inputs/*.json` (argument list too long)
-- Pass all files to comparison scripts at once
-
-**DO:**
-- Use `find` with `head` to limit files:
-  ```bash
-  find benchmarks/inputs -name "*.json" | head -100 > /tmp/test_files.txt
-  cat /tmp/test_files.txt | xargs ./benchmarks/scripts/compare.py -w 8
-  ```
-- Test on 100-1000 files first, then scale up if needed
-
-## Known Limitations
-
-### Floating-Point Precision at Threshold Boundaries
-
-mkdssp との比較で、ごく稀に H-bond エネルギーが閾値 (-0.5 kcal/mol) の境界にある残基で結果が異なる。
-
-**確認されている差分** (146,508残基中8残基 = 0.005%):
-- 6yba: 3残基 (H-bond閾値)
-- 4bpx, 6j4w, 7vs5: 各1残基 (H-bond閾値)
-- 6oig: 1残基 (UNK残基のエネルギー差)
-- 6uwi: 1残基 (ブリッジソート順 - 下記参照)
-
-### Deterministic Bridge Sorting (zdssp 独自改良)
-
-mkdssp のブリッジソートは `(chain, iBegin)` のみで比較し、iBegin が同じ場合の順序が不定。
-zdssp は決定的な結果を保証するため、タイブレーカーを追加:
-
-```
-ソート順: chain → iBegin → size (降順) → jBegin
-```
-
-詳細: `docs/MKDSSP_COMPATIBILITY.md`
-
-## Reference Projects
-
-- **freesasa-zig** (zsasa): `/Users/nagaet/freesasa-zig/` — SASA計算の最適化パターン参考
-- **zexia**: `$(ghq root)/github.com/N283T/zexia/` — CIF パーサー、ThreadPool パターン参考
+- Gzip input is decompressed natively with `std.compress.flate`; there is no C zlib dependency, so do not add one.
