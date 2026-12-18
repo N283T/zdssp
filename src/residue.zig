@@ -89,11 +89,11 @@ pub const Residue = struct {
     }
 
     pub fn getHelixFlag(self: *const Residue, ht: HelixType) HelixPositionType {
-        return self.helix_flags[@intFromEnum(ht)];
+        return self.helix_flags[@backingInt(ht)];
     }
 
     pub fn setHelixFlag(self: *Residue, ht: HelixType, pos: HelixPositionType) void {
-        self.helix_flags[@intFromEnum(ht)] = pos;
+        self.helix_flags[@backingInt(ht)] = pos;
     }
 
     pub fn isHelixStart(self: *const Residue, ht: HelixType) bool {
