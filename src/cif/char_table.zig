@@ -23,7 +23,7 @@ pub const CharType = enum(u8) {
 /// Lookup table for character classification (256 bytes)
 /// Pre-computed for O(1) character type lookup
 pub const CHAR_TABLE: [256]CharType = blk: {
-    var table: [256]CharType = .{.invalid} ** 256;
+    var table: [256]CharType = @splat(.invalid);
 
     // Whitespace characters
     table[' '] = .whitespace;
