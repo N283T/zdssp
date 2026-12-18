@@ -4,7 +4,7 @@ This document details the differences between zdssp and the reference C++ implem
 
 ## Overview
 
-zdssp achieves **99.99%+ compatibility** with mkdssp. In testing across ~5 million residues, only 8 residues showed differences (0.00015%).
+zdssp achieves **99.99%+ compatibility** with mkdssp. In testing across ~5 million residues, only 8 residues showed differences (0.00015%). A smaller validation run recorded the same 8 residues out of 146,508 compared (0.005%).
 
 | Category | Files Affected | Residues | Root Cause |
 |----------|---------------|----------|------------|
