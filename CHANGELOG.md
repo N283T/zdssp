@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pre-computed AABBs for early rejection in neighbor search
 
 ### Changed
+- **BREAKING**: Minimum Zig version raised to 0.17.1
 - **BREAKING**: Default `pp_stretch` changed from 2 to 3 (matches C++ mkdssp)
 - **BREAKING**: Default `prefer_pi_helices` changed from false to true (matches C++ mkdssp)
 - Gzip decompression switched from Zig std.compress.flate to C zlib (workaround for Zig 0.15 bug)

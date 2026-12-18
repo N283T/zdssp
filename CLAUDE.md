@@ -17,7 +17,7 @@ zig build test --summary all
 
 ## Dependencies
 
-- Zig 0.16+
+- Zig 0.17.1+
 - Native gzip via `std.compress.flate` (no C zlib dependency)
 
 ## Project Structure

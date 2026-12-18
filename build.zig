@@ -132,7 +132,7 @@ pub fn build(b: *std.Build) void {
 
     // A top level step for running all tests.
     // The exe root module has no `test` blocks (only `main`), so under Zig
-    // 0.16's process.Init signature it would launch the CLI rather than tests.
+    // 0.16+'s process.Init signature it would launch the CLI rather than tests.
     // Only mod_tests (the library module) carries test coverage.
     //
     // IMPORTANT: do NOT add `test "..."` blocks to `src/main.zig`,
