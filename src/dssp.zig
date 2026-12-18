@@ -38,7 +38,7 @@ pub const Statistics = struct {
     chain_breaks: u32 = 0,
 
     // Per-structure-type counts
-    structure_counts: [9]u32 = .{0} ** 9,
+    structure_counts: [9]u32 = @splat(0),
 
     // H-bond statistics
     hbond_count: u32 = 0,

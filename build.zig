@@ -118,9 +118,7 @@ pub fn build(b: *std.Build) void {
 
     // This allows the user to pass arguments to the application in the build
     // command itself, like this: `zig build run -- arg1 arg2 etc`
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     // Creates an executable that will run `test` blocks from the provided module.
     // Here `mod` needs to define a target, which is why earlier we made sure to
@@ -134,7 +132,7 @@ pub fn build(b: *std.Build) void {
 
     // A top level step for running all tests.
     // The exe root module has no `test` blocks (only `main`), so under Zig
-    // 0.16's process.Init signature it would launch the CLI rather than tests.
+    // 0.16+'s process.Init signature it would launch the CLI rather than tests.
     // Only mod_tests (the library module) carries test coverage.
     //
     // IMPORTANT: do NOT add `test "..."` blocks to `src/main.zig`,

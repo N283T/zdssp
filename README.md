@@ -14,7 +14,7 @@ A high-performance Zig implementation of DSSP (Dictionary of Secondary Structure
 
 ## Requirements
 
-- Zig 0.16.0 or later
+- Zig 0.17.1 or later
 
 ## Installation
 

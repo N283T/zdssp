@@ -166,7 +166,7 @@ pub const StructureType = enum(u8) {
     bend = 'S',
 
     pub fn toChar(self: StructureType) u8 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -178,7 +178,7 @@ pub const HelixType = enum(u2) {
     pp = 3, // polyproline II
 
     pub fn stride(self: HelixType) u32 {
-        return @as(u32, @intFromEnum(self)) + 3;
+        return @as(u32, @backingInt(self)) + 3;
     }
 };
 
@@ -256,7 +256,7 @@ pub const ResidueType = enum(u8) {
     }
 
     pub fn toChar(self: ResidueType) u8 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
