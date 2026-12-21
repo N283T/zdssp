@@ -39,53 +39,51 @@ pub fn hasGzipExtension(path: []const u8) bool {
 fn decompressGzip(allocator: Allocator, compressed: []const u8) ![]u8 {
     var input_reader = std.Io.Reader.fixed(compressed);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decompress = std.compress.flate.Decompress.init(&input_reader, .gzip, &window);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
 
+    // RFC 1952: a gzip stream may contain multiple concatenated members (e.g. BGZF).
     while (true) {
-        const written_so_far = out.written().len;
-        if (written_so_far > MAX_DECOMPRESSED_SIZE) return error.GzipReadFailed;
-        // `+1` lets us detect the case where the stream produces *exactly*
-        // `MAX_DECOMPRESSED_SIZE + 1` bytes (or more) without first
-        // allocating an extra full chunk. We deliberately do not break on
-        // `n == 0` (header/footer parsing legitimately yields zero payload
-        // bytes per call); only `EndOfStream` terminates the loop, which
-        // fires after the gzip footer (CRC/ISIZE) is consumed.
-        const remaining = MAX_DECOMPRESSED_SIZE + 1 - written_so_far;
-        _ = decompress.reader.stream(&out.writer, .limited(remaining)) catch |err| switch (err) {
-            error.EndOfStream => break,
-            // `Allocating` writer only fails when the backing allocator OOMs,
-            // so `WriteFailed` here means we ran out of memory.
-            error.WriteFailed => return error.OutOfMemory,
-            // `flate.Decompress` stashes the actual diagnostic (truncated
-            // stream, malformed header, invalid Huffman tree, etc.) in
-            // `decompress.err` and returns the generic `error.ReadFailed`.
-            // Surface the real error so callers (and `--quiet` batch
-            // summaries) can tell a corrupt file from an unrelated I/O
-            // failure.
-            error.ReadFailed => {
-                if (decompress.err) |gz_err| return gz_err;
-                return err;
-            },
-        };
-    }
-    if (out.written().len > MAX_DECOMPRESSED_SIZE) return error.GzipReadFailed;
+        const member_start = out.written().len;
+        var decompress = std.compress.flate.Decompress.init(&input_reader, .gzip, &window);
 
-    // `flate.Decompress` reads the gzip footer (CRC32, ISIZE) but does NOT
-    // verify it against the decoded payload — the comparison is the caller's
-    // job. Verifying here means a corrupted `.cif.gz` reports as a real
-    // checksum error rather than silently producing garbage that downstream
-    // parsers later misdiagnose as a malformed mmCIF.
-    switch (decompress.container_metadata) {
-        .gzip => |gz| {
-            var crc: std.hash.Crc32 = .init();
-            crc.update(out.written());
-            if (crc.final() != gz.crc) return error.WrongGzipChecksum;
-            if (@as(u32, @truncate(out.written().len)) != gz.count) return error.WrongGzipSize;
-        },
-        .zlib, .raw => {},
+        while (true) {
+            const written_so_far = out.written().len;
+            if (written_so_far > MAX_DECOMPRESSED_SIZE) return error.GzipReadFailed;
+            const remaining = MAX_DECOMPRESSED_SIZE + 1 - written_so_far;
+            _ = decompress.reader.stream(&out.writer, .limited(remaining)) catch |err| switch (err) {
+                error.EndOfStream => break,
+                error.WriteFailed => return error.OutOfMemory,
+                error.ReadFailed => {
+                    if (decompress.err) |gz_err| return gz_err;
+                    return err;
+                },
+            };
+        }
+        if (out.written().len > MAX_DECOMPRESSED_SIZE) return error.GzipReadFailed;
+
+        const member_bytes = out.written()[member_start..];
+        switch (decompress.container_metadata) {
+            .gzip => |gz| {
+                var crc: std.hash.Crc32 = .init();
+                crc.update(member_bytes);
+                if (crc.final() != gz.crc) return error.WrongGzipChecksum;
+                if (@as(u32, @truncate(member_bytes.len)) != gz.count) return error.WrongGzipSize;
+            },
+            .zlib, .raw => {},
+        }
+
+        const peeked = input_reader.peek(GZIP_MAGIC.len) catch |err| switch (err) {
+            error.EndOfStream => {
+                if (input_reader.bufferedLen() == 0) break;
+                return error.GzipReadFailed;
+            },
+            error.ReadFailed => return error.GzipReadFailed,
+        };
+        if (!std.mem.eql(u8, peeked[0..GZIP_MAGIC.len], &GZIP_MAGIC)) {
+            return error.GzipReadFailed;
+        }
     }
 
     return out.toOwnedSlice();
