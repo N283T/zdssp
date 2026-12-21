@@ -8,15 +8,15 @@ const math = std.math;
 
 /// Optimal vector width for f32 on the current CPU target.
 pub const vec_len: usize = blk: {
-    if (builtin.cpu.arch == .x86_64 or builtin.cpu.arch == .x86) {
-        if (std.Target.x86.featureSetHas(builtin.cpu.model.features, .avx512f)) {
+    if (builtin.target.cpu.arch == .x86_64 or builtin.target.cpu.arch == .x86) {
+        if (std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx512f)) {
             break :blk 16; // 512-bit = 16 × f32
-        } else if (std.Target.x86.featureSetHas(builtin.cpu.model.features, .avx2)) {
+        } else if (std.Target.x86.featureSetHas(builtin.target.cpu.features, .avx2)) {
             break :blk 8; // 256-bit = 8 × f32
         } else {
             break :blk 4; // 128-bit SSE = 4 × f32
         }
-    } else if (builtin.cpu.arch == .aarch64) {
+    } else if (builtin.target.cpu.arch == .aarch64) {
         break :blk 4; // NEON = 4 × f32
     } else {
         break :blk 4; // Fallback

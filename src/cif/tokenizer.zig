@@ -69,7 +69,9 @@ pub const Tokenizer = struct {
                 if (cl == 'd' and self.matchKeyword("data_")) {
                     return self.readDataBlock();
                 }
-                if (cl == 'l' and self.matchKeyword("loop_")) {
+                if (cl == 'l' and self.matchKeyword("loop_") and
+                    (self.pos + 5 == self.source.len or isWhitespace(self.source[self.pos + 5])))
+                {
                     self.pos += 5;
                     self.col += 5;
                     return .loop;
@@ -218,27 +220,21 @@ pub const Tokenizer = struct {
         return .{ .err = "Unterminated quoted string" };
     }
 
-    /// Read semicolon-delimited text block
+    /// Read semicolon-delimited text block per CIF 1.1: the value starts right
+    /// after the opening `;` and ends before the line break preceding the
+    /// closing `;` in column 1.
     fn readSemicolonText(self: *Tokenizer) Token {
         self.pos += 1; // skip opening semicolon
         self.col += 1;
-
-        // Skip to end of first line
-        while (self.pos < self.source.len and self.source[self.pos] != '\n') {
-            self.pos += 1;
-        }
-        if (self.pos < self.source.len) {
-            self.pos += 1; // skip newline
-            self.line += 1;
-            self.col = 1;
-        }
 
         const start = self.pos;
 
         // Find closing semicolon at beginning of line
         while (self.pos < self.source.len) {
             if (self.col == 1 and self.source[self.pos] == ';') {
-                const value = self.source[start..self.pos];
+                var end = self.pos - 1;
+                if (end > start and self.source[end - 1] == '\r') end -= 1;
+                const value = self.source[start..end];
                 self.pos += 1; // skip closing semicolon
                 self.col += 1;
                 return .{ .value = value };
@@ -315,6 +311,14 @@ test "tokenize loop" {
     try std.testing.expectEqual(Token.eof, std.meta.activeTag(tok.next()));
 }
 
+test "loop_ prefix followed by non-whitespace is an unquoted value" {
+    var tok = Tokenizer.init("loop_1 loop_foo loop_");
+    try std.testing.expectEqualStrings("loop_1", tok.next().value);
+    try std.testing.expectEqualStrings("loop_foo", tok.next().value);
+    try std.testing.expectEqual(Token.loop, tok.next());
+    try std.testing.expectEqual(Token.eof, std.meta.activeTag(tok.next()));
+}
+
 test "tokenize tag" {
     var tok = Tokenizer.init("_atom_site.Cartn_x");
     const token = tok.next();
@@ -352,7 +356,7 @@ test "tokenize semicolon text" {
     var tok = Tokenizer.init(source);
     const token = tok.next();
     try std.testing.expectEqual(Token.value, std.meta.activeTag(token));
-    try std.testing.expectEqualStrings("second line\n", token.value);
+    try std.testing.expectEqualStrings("first line\nsecond line", token.value);
 }
 
 test "skip comments" {
